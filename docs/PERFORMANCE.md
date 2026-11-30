@@ -1,8 +1,21 @@
 # Performance
 
-## Current development measurements
+## New 3DS development logs, November 29, 2026
 
-The public download is the [v0.5 preview](https://github.com/AureoLightz/CitroWaker/releases/tag/v0.5). The measurements below come from November 22 development builds. The workloads, settings and measurement windows matter, especially when comparing locations.
+The [1.0.3 Beta 1 preview](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1) is available publicly. The figures below come from separate local test builds and do not characterize every release or area.
+
+| New 3DS workload | Measured result |
+|---|---|
+| Demanding windows in a mixed gameplay route | 12.4–14.6 presented FPS and 77–87% game speed over three 300-tick windows. |
+| Lighter windows in the same route | 24.9–30.0 presented FPS at 98–100% game speed. |
+| Prepared shape playback | More than 234,000 cache hits in one run. The run still had multi-second logic stalls, and a matched hardware baseline is pending. |
+| Experimental VRAM texture residency | A restricted-format build completed a test with 153 admissions, 147 evictions and zero allocation failures. No clear frame-rate change on the sampled route. |
+
+Presented FPS measures images delivered to the display. Game speed measures progress against the original 30 Hz logic rate. Adaptive pacing was enabled in the hardware route, which can present fewer frames than logic ticks. Later game-phase diagnostics captured GX-worker waits of 254–902 ms. Live AA and 800px requests were refused in that hardware session because the larger render target could not be allocated.
+
+In a separate full-detail **Azahar** Outset comparison, a whole-disc prepared shape pack moved the mean from 59.04 to 57.48 ms (16.94 to 17.40 FPS in emulated 3DS time). These figures describe that emulator fixture. The screenshots in the README are also from Azahar.
+
+## November 22 development measurements
 
 | Evidence | Scene and settings | Result |
 |---|---|---|

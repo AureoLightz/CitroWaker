@@ -23,7 +23,7 @@
   <a href="https://github.com/AureoLightz/CitroWaker/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/AureoLightz/CitroWaker?include_prereleases&label=release&color=3a7d8c"></a>
 </p>
 
-> **CitroWaker 1.0.2.** It runs on real New Nintendo 3DS hardware. The [1.0.2 release](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) includes Windows and Linux installers, a CIA and a source archive. Speed is roughly 15–25 FPS depending on the area; 30 FPS is the goal and work continues. Full-game completion is still unverified. Keep backups of `/3ds/ww3ds/user/`.
+> **Playable preview for New Nintendo 3DS.** Download the [1.0.2 stable release](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) or try [1.0.3 Beta 1](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1). In a recent hardware development run, demanding 300-tick windows presented **12–15 FPS at 77–87% game speed**. Lighter windows reached **25–30 FPS**. Full-game completion remains unverified. Keep backups of `/3ds/ww3ds/user/`.
 
 ## The project
 *AI DISCLAIMER* Codex and Claude Code were used for a solid chunk of this, as a college student i literally do not have the time to do it all alone.
@@ -35,19 +35,19 @@ The goal is the original adventure with controls and presentation that belong on
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="assets/outset-bridge.png" alt="Outset Island's rope bridge in the 3DS port, captured in Azahar" width="100%"><br>
+<img src="assets/outset-lookout-current.png" alt="Link overlooking Outset Island in CitroWaker, captured in Azahar" width="100%"><br>
 <strong>Back to Outset</strong><br>
-<sub>The island's rope bridge, running in the development build.</sub>
+<sub>A wide view of Outset Island.</sub>
 </td>
 <td width="50%" align="center">
-<img src="assets/outset-coast.png" alt="Outset Island's coast and lookout in the 3DS port, captured in Azahar" width="100%"><br>
+<img src="assets/great-sea-current.png" alt="The King of Red Lions at sea in CitroWaker, captured in Azahar" width="100%"><br>
 <strong>A sea worth exploring</strong><br>
-<sub>The coast and lookout at the port's native 400 × 240 output.</sub>
+<sub>The King of Red Lions under cruise.</sub>
 </td>
 </tr>
 </table>
 
-<sub>Unmodified Azahar captures · Emulator images do not establish real-console rendering correctness or performance.</sub>
+<sub>400 × 240 Azahar development captures, November 29, 2026. See the console measurements below for hardware results.</sub>
 
 ## Install in three steps
 
