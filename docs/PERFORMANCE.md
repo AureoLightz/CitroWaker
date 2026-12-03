@@ -1,5 +1,27 @@
 # Performance
 
+## New 3DS test sessions, December 1–2, 2026
+
+Development test builds after 1.0.3 Beta 1, measured on a New 3DS during ordinary play. Each figure is a 10-second window of 300 game ticks. The ranges show the slowest and fastest windows; the averages are over every window in that area.
+
+| Area | Windows | Presented FPS | Game speed |
+|---|---|---|---|
+| Great Sea, sailing between islands | 38 | 14.0–29.9, about 18–21 on average | 91–101% |
+| Sea around the Tower of the Gods | 10 | 17.4–24.1, 20.2 on average | 94–101% |
+| Tower of the Gods, flooded first floor | 40 | 14.3–29.9, 19–22 on average | 93–101% |
+| Tower of the Gods, smaller rooms | 22 | 20.3–30.0, 25–28 on average | 97–101% |
+
+Audio ran without a single underrun in the latest session. One earlier test build lowered the priority of the audio thread to make room for graphics work. Audio crackled, so that build was withdrawn.
+
+**Where the time goes.** The game logic, the decoder for the game's GameCube graphics commands and the 3DS renderer each run on their own CPU core. A 30 FPS frame allows 33.3 ms. In the slowest windows the game core needed about 45 ms per presented frame (two 30 Hz game ticks plus drawing). The decoder needed 21–48 ms and the renderer 40–80 ms. In a few tower windows the renderer also waited 12–20 ms for the GPU. All three have to come down for a constant 30 FPS.
+
+**Recent changes.**
+- **Speed-first pacing.** When the game falls behind, logic ticks take priority, so cutscenes keep their timing and music stays in sync.
+- **Dynamic-geometry replay.** Water, effects and other meshes whose vertices change every frame reuse last frame's prepared GPU state. Only the new vertices are packed. Azahar: island render 10.1 → 9.1 ms, storm 8.4 → 7.7 ms per frame, picture unchanged.
+- **Deeper GPU queue.** Up to eight command lists are kept in flight, instead of three, so the GPU has its next work ready.
+
+The screenshots in the README come from the Azahar emulator. Emulator timing is not console timing; only measurements from a New 3DS appear in the table above.
+
 ## New 3DS development logs, November 29, 2026
 
 The [1.0.3 Beta 1 preview](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1) is available publicly. The figures below come from separate local test builds and do not characterize every release or area.

@@ -23,7 +23,7 @@
   <a href="https://github.com/AureoLightz/CitroWaker/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/AureoLightz/CitroWaker?include_prereleases&label=release&color=3a7d8c"></a>
 </p>
 
-> **Playable preview for New Nintendo 3DS.** Download the [1.0.2 stable release](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) or try [1.0.3 Beta 1](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1). In a recent hardware development run, demanding 300-tick windows presented **12–15 FPS at 77–87% game speed**. Lighter windows reached **25–30 FPS**. Full-game completion remains unverified. Keep backups of `/3ds/ww3ds/user/`.
+> **Playable preview for New Nintendo 3DS.** Download the [1.0.2 stable release](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) or try [1.0.3 Beta 1](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1). In the newest New 3DS test sessions (December 2026), sailing the Great Sea ran at **about 18–21 FPS** (14–30) and the Tower of the Gods at **about 20–28 FPS** (14–30), at **93–101% game speed** with clean audio. 30 FPS at full speed everywhere is the goal and not reached yet. Full-game completion remains unverified. Keep backups of `/3ds/ww3ds/user/`.
 
 ## The project
 *AI DISCLAIMER* Codex and Claude Code were used for a solid chunk of this, as a college student i literally do not have the time to do it all alone.
@@ -45,9 +45,21 @@ The goal is the original adventure with controls and presentation that belong on
 <sub>The King of Red Lions under cruise.</sub>
 </td>
 </tr>
+<tr>
+<td width="50%" align="center">
+<img src="assets/tower-of-the-gods.png" alt="Link swimming in the flooded hall of the Tower of the Gods in CitroWaker, captured in Azahar" width="100%"><br>
+<strong>Into the Tower of the Gods</strong><br>
+<sub>The flooded first floor.</sub>
+</td>
+<td width="50%" align="center">
+<img src="assets/dungeon-map.png" alt="The Tower of the Gods dungeon map in CitroWaker, showing the current room on the first floor" width="100%"><br>
+<strong>Dungeon maps</strong><br>
+<sub>Room layouts on the pause-menu map (fixed in development builds after 1.0.3 Beta 1).</sub>
+</td>
+</tr>
 </table>
 
-<sub>400 × 240 Azahar development captures, November 29, 2026. See the console measurements below for hardware results.</sub>
+<sub>400 × 240 Azahar development captures, December 2, 2026. Link's hair renders as a solid shape in Azahar only; it draws correctly on a New 3DS. See the console measurements below for hardware results.</sub>
 
 ## Install in three steps
 
@@ -83,14 +95,14 @@ The original 3DS and 2DS are not supported. Wrong-region, later-revision, trimme
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="assets/bottom-panel.png" alt="CitroWaker bottom screen: a Settings button on the left and X, Y, Z, Menu and Map touch buttons on the right" width="100%"><br>
+<img src="assets/bottom-panel.png" alt="CitroWaker bottom screen in a dungeon: the live map on the left, X, Y, ZR, item slots I and II, Menu, Map, a settings gear and an FPS counter on the right" width="100%"><br>
 <strong>Touch panel</strong><br>
-<sub>Touch X, Y or Z to use the assigned item, Menu for the pause menu, Settings for CitroWaker's options.</sub>
+<sub>Touch X, Y or ZR to use the assigned item, I / II for two extra item slots, Menu for the pause menu and the gear for CitroWaker's settings. The optional FPS counter sits next to the gear (shown here with emulator timing).</sub>
 </td>
 <td width="50%" align="center">
-<img src="assets/bottom-livemap.png" alt="CitroWaker bottom screen showing the game's live map next to the touch buttons" width="100%"><br>
+<img src="assets/bottom-livemap.png" alt="CitroWaker bottom screen showing the live map of Outset Island next to the touch buttons" width="100%"><br>
 <strong>Live map</strong><br>
-<sub>Optional: the game's minimap drawn on the bottom screen (<i>Settings › Bottom screen</i>).</sub>
+<sub>The game's minimap on the bottom screen: islands at sea, rooms in dungeons. It fades to black in cutscenes.</sub>
 </td>
 </tr>
 </table>
@@ -102,17 +114,19 @@ Buttons follow the game's own HUD: usable when the game allows the action, greye
 | Area | Current state |
 | :--- | :--- |
 | **Game & audio** | Boots and reaches gameplay on real New 3DS; sound and physical controls run. |
-| **Graphics** | Custom GX-to-PICA renderer. Some console depth, cloud and shadow faults remain under investigation. |
-| **Performance** | Frame rate and game speed vary by area. CPU-side draw preparation and GX decoding both exceed the 33.33 ms frame budget in demanding tests. See the [console and emulator measurements](docs/PERFORMANCE.md). |
+| **Graphics** | Custom GX-to-PICA renderer. Effects the 3DS GPU cannot draw in one pass (Jabun's cave walls, dungeon-map rooms) are rebuilt in several passes. A few console-only faults are still under investigation, including textures briefly vanishing in the Tower of the Gods on one recent test build. |
+| **Performance** | About 18–28 FPS on a New 3DS in the areas measured in December, at or near 100% game speed. The game, the GameCube command decoder and the renderer each run on their own CPU core; in busy scenes each of them still needs more than the 33.3 ms a 30 FPS frame allows. See the [console measurements](docs/PERFORMANCE.md). |
 | **Saving** | SD-backed memory cards; the settings menu now saves on hardware. Keep backups of `/3ds/ww3ds/user/`. |
-| **Touch & QoL** | Bottom-screen item buttons with icons, two touch item slots (I / II) and the live map; gyro aiming (on by default) and a Gameplay settings tab for sailing speed and QoL options. |
+| **Touch & QoL** | Bottom-screen item buttons with icons, two touch item slots (I / II) and the live map; 3DS button prompts (ZR in place of Z); gyro aiming (on by default) and a Gameplay settings tab for sailing speed and QoL options. |
+| **Updates** | *Settings › Advanced*: press X to check GitHub for a newer release (pre-releases included); press X again to download it to `ww3ds/updates`, checksum-verified, ready to install with FBI. Development builds after 1.0.3 Beta 1 only; earlier builds compare against the stable release only. |
 | **Release** | [1.0.2](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) includes both installers, a CIA, checksums and a source archive. |
 
 ### Current development
 
-- Reuse of unchanged geometry and recorded GPU commands is already in use. New prepared-command experiments preserve the captured output, but their limited coverage made them slower in live lava-room tests. They remain off by default.
-- In the main Dragon Roost Cavern lava room, reusing fog shader templates reduced a heavy emulator window from 130.48 to 107.02 ms per frame. The New 3DS speedup is still unmeasured.
-- The performance target is **30 presented FPS at 100% game speed**, preserving effects and rendering every frame. 1.0 fixed the Dragon Roost summit combat freeze; 1.0.1 makes the graphics thread survive running out of memory (the Gohma boss-room crash).
+- **Target:** 30 presented FPS at 100% game speed on a New 3DS, every frame rendered and every effect kept. No frame skipping.
+- **Game speed and audio:** cutscenes and gameplay now hold 93–101% game speed in the measured areas, with no audio underruns.
+- **Renderer:** draws whose geometry changes every frame (water, effects, animated meshes) now reuse their prepared GPU state, rather than being rebuilt for each frame. The GPU command queue keeps more work in flight so the GPU waits less.
+- **Next:** the decoder and renderer cores in the Great Sea and dungeon halls, where frames still take 40–80 ms on the busiest core.
 
 ## Source and tools
 
