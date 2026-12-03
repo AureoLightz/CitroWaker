@@ -95,14 +95,14 @@ The original 3DS and 2DS are not supported. Wrong-region, later-revision, trimme
 <table>
 <tr>
 <td width="50%" align="center">
-<img src="assets/bottom-panel.png" alt="CitroWaker bottom screen in a dungeon: the live map on the left, X, Y, ZR, item slots I and II, Menu, Map, a settings gear and an FPS counter on the right" width="100%"><br>
+<img src="assets/bottom-panel.png" alt="CitroWaker bottom screen at sea: a parchment-framed live map, and parchment buttons for the Sail on X, the Wind Waker on Y, ZR, item slots I and II, Menu, Map, settings and an FPS counter" width="100%"><br>
 <strong>Touch panel</strong><br>
-<sub>Touch X, Y or ZR to use the assigned item, I / II for two extra item slots, Menu for the pause menu and the gear for CitroWaker's settings. The optional FPS counter sits next to the gear (shown here with emulator timing).</sub>
+<sub>Touch X, Y or ZR to use the assigned item, I / II for two extra item slots, Menu for the pause menu and the gear for CitroWaker's settings. Styled after the game's sea chart; key badges match the top-screen HUD. The optional FPS counter sits beside the gear (emulator timing here).</sub>
 </td>
 <td width="50%" align="center">
-<img src="assets/bottom-livemap.png" alt="CitroWaker bottom screen showing the live map of Outset Island next to the touch buttons" width="100%"><br>
+<img src="assets/bottom-livemap.png" alt="CitroWaker bottom screen in the Tower of the Gods: the dungeon's live map in a parchment frame next to the touch buttons" width="100%"><br>
 <strong>Live map</strong><br>
-<sub>The game's minimap on the bottom screen: islands at sea, rooms in dungeons. It fades to black in cutscenes.</sub>
+<sub>The game's minimap on the bottom screen: islands at sea, rooms in dungeons. It fades to black in cutscenes. (New bottom-screen design in development builds after 1.0.3 Beta 1.)</sub>
 </td>
 </tr>
 </table>
