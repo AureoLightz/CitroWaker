@@ -1,0 +1,1728 @@
+diff -ruN a/SwitchWaker/build/native-linux/_deps/aurora-src/lib/dolphin/gd/GDBase.cpp b/SwitchWaker/build/native-linux/_deps/aurora-src/lib/dolphin/gd/GDBase.cpp
+--- a/SwitchWaker/build/native-linux/_deps/aurora-src/lib/dolphin/gd/GDBase.cpp	2026-12-24 22:22:27.751030120 +0000
++++ b/SwitchWaker/build/native-linux/_deps/aurora-src/lib/dolphin/gd/GDBase.cpp	2026-12-24 22:22:27.946406849 +0000
+@@ -1,6 +1,7 @@
+ #include <dolphin/gd.h>
+ #include <dolphin/os.h>
+ #include "gd.hpp"
++#include <cstring>
+ 
+ GDLObj* __GDCurrentDL = NULL;
+ static GDOverflowCb overflowcb = NULL;
+@@ -23,9 +24,14 @@
+ 
+     n = (uintptr_t)__GDCurrentDL->ptr & 0x1F;
+     if (n != 0) {
++#ifdef __3DS__
++        memset(__GDCurrentDL->ptr, 0, 32 - n);
++        __GDCurrentDL->ptr += 32 - n;
++#else
+         for (; n < 32; n = n + 1) {
+             __GDWrite(0);
+         }
++#endif
+     }
+ }
+ 
+diff -ruN a/SwitchWaker/build/native-linux/_deps/aurora-src/lib/gx/fifo.cpp b/SwitchWaker/build/native-linux/_deps/aurora-src/lib/gx/fifo.cpp
+--- a/SwitchWaker/build/native-linux/_deps/aurora-src/lib/gx/fifo.cpp	2026-12-24 22:22:27.753867937 +0000
++++ b/SwitchWaker/build/native-linux/_deps/aurora-src/lib/gx/fifo.cpp	2026-12-24 22:22:27.951788762 +0000
+@@ -17,7 +17,8 @@
+ 
+ #ifdef __3DS__
+ extern "C" void n3dsFifoTouch(const char* what, void* ra);   // n3ds gpu_3ds.cpp (Claude v151 paint_thread)
+-#define N3DS_FIFO_TOUCH(w) n3dsFifoTouch(w, __builtin_return_address(0))
++extern "C" int g_n3dsPaintMade;   // 0 until the first paint on another thread: nothing to join, no call
++#define N3DS_FIFO_TOUCH(w) (g_n3dsPaintMade ? n3dsFifoTouch(w, __builtin_return_address(0)) : (void)0)
+ #else
+ #define N3DS_FIFO_TOUCH(w) ((void)0)
+ #endif
+diff -ruN a/SwitchWaker/game/include/d/d_flower.h b/SwitchWaker/game/include/d/d_flower.h
+--- a/SwitchWaker/game/include/d/d_flower.h	2026-12-24 22:22:27.779669253 +0000
++++ b/SwitchWaker/game/include/d/d_flower.h	2026-12-24 22:22:27.956752179 +0000
+@@ -78,7 +78,11 @@
+ 
+ 
+     /* 0x0010 */ u16 field_0x0010;
++#ifdef __3DS__
++    /* 0x0012 */ u16 mN3dsHigh;   // (Claude RC104) entries at and above this were never used since the constructor: the update need not look at them
++#else
+     /* 0x0012 */ u8 field_0x0012[0x0014 - 0x0012];
++#endif
+     /* 0x0014 */ dFlower_data_c mData[200];
+     /* 0x3534 */ dFlower_anm_c mAnm[72];
+     /* 0x44F4 */ dFlower_room_c mRoom[64];
+diff -ruN a/SwitchWaker/game/include/d/d_grass.h b/SwitchWaker/game/include/d/d_grass.h
+--- a/SwitchWaker/game/include/d/d_grass.h	2026-12-24 22:22:27.779716751 +0000
++++ b/SwitchWaker/game/include/d/d_grass.h	2026-12-24 22:22:27.964401653 +0000
+@@ -75,7 +75,11 @@
+     virtual ~dGrass_packet_c();
+ 
+     /* 0x00010 */ u16 mNextIdx;
++#ifdef __3DS__
++    /* 0x00012 */ u16 mN3dsHigh;   // (Claude RC104) entries at and above this were never used since the constructor: the update need not look at them
++#else
+     /* 0x00012 */ u8 field_0x00012[0x00014 - 0x00012];
++#endif
+     /* 0x00014 */ dGrass_data_c mGrassData[1500];
+     /* 0x18E84 */ dGrass_anm_c mGrassAnm[104];
+     /* 0x1A544 */ dGrass_room_c mGrassRoom[64];
+diff -ruN a/SwitchWaker/game/include/f_op/f_op_draw_tag.h b/SwitchWaker/game/include/f_op/f_op_draw_tag.h
+--- a/SwitchWaker/game/include/f_op/f_op_draw_tag.h	2026-12-24 22:22:27.781605552 +0000
++++ b/SwitchWaker/game/include/f_op/f_op_draw_tag.h	2026-12-24 22:22:27.968891291 +0000
+@@ -6,6 +6,9 @@
+ typedef struct create_tag_class create_tag_class;
+ 
+ extern node_lists_tree_class g_fopDwTg_Queue;
++#ifdef __3DS__
++extern u32 g_n3dsDwTgUsed[32];   // (Claude RC104) one bit a list of the queue: clear only when the list is empty (f_op_draw_iter.cpp)
++#endif
+ 
+ void fopDwTg_DrawQTo(create_tag_class* pTag);
+ void fopDwTg_CreateQueue();
+diff -ruN a/SwitchWaker/game/include/n3ds_hint.h b/SwitchWaker/game/include/n3ds_hint.h
+--- a/SwitchWaker/game/include/n3ds_hint.h	1970-01-01 00:00:00.000000000 +0000
++++ b/SwitchWaker/game/include/n3ds_hint.h	2026-12-24 22:22:27.974284338 +0000
+@@ -0,0 +1,17 @@
++#pragma once
++// (Claude RC104) Cache hints for lists whose next member is known before the present one is worked on. PLD reads no value into the program and
++// cannot fault, so nothing but time depends on it. No branch and no loop here: the functions that use it keep their shape and with it their
++// profile (pgo/ww.profdata is matched by the control flow of a function).
++#ifdef __3DS__
++#include <cstddef>
++static inline __attribute__((always_inline)) const char* n3dsHintBase(const void* p) {   // null (the end of a list): the stack, which is in the cache
++#if defined(__arm__)
++    const char* at;
++    __asm__("movs %0, %1\n\tmoveq %0, sp" : "=r"(at) : "r"(p) : "cc");
++    return at;
++#else
++    return (const char*)p;
++#endif
++}
++#define N3DS_HINT(base, off) __builtin_prefetch((base) + (off))
++#endif
+diff -ruN a/SwitchWaker/game/include/prof_game.h b/SwitchWaker/game/include/prof_game.h
+--- a/SwitchWaker/game/include/prof_game.h	2026-12-24 22:22:27.781359940 +0000
++++ b/SwitchWaker/game/include/prof_game.h	2026-12-24 22:22:27.979866308 +0000
+@@ -2,7 +2,9 @@
+ #include <stdint.h>
+ namespace n3ds_prof {
+ enum Phase { Frame, Execute, Draw, ActorExecute, ActorDraw, ModelCalc, ModelEntry, ModelView, ModelDraw, Loop, Audio, Painter, AfterDraw, Particles, PadRead, Collision, FoliageExec, FoliageDraw, BgMove, BgAcch, BgGround, BgLine, BgWall, BgSphere, BgShadow, J3dMatLoad, J3dMatTex, J3dShapeMtx, J3dShapeDL, J3dShapeArr, ScnEvent, ScnAttention, ScnDetect, ScnDemo, ReinitGX, Search, Count };   // (Claude v114) Bg*: terrain collision   // (Claude v107) Loop..PadRead
+-bool enabled();
++extern bool g_enabled;   // N3DS_PROF_GAME=1; set once by readEnabled() at startup, before any game code runs
++void readEnabled();
++inline bool enabled() { return g_enabled; }   // ~2000 a tick: a plain load, not a call with a guarded static (a barrier each)
+ bool detailEnabled();   // (Claude v115) N3DS_PROF_DETAIL=1: the per-shape / per-query scopes (bg-ground..bg-shadow, j3d-*), ~1000 per frame
+ inline bool isDetail(Phase p) { return (p >= BgGround && p <= BgShadow) || (p >= J3dMatLoad && p <= J3dShapeArr); }
+ uint64_t begin(Phase phase);
+diff -ruN a/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DAnimation.cpp b/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DAnimation.cpp
+--- a/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DAnimation.cpp	2026-12-24 22:22:27.783631253 +0000
++++ b/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DAnimation.cpp	2026-12-24 22:22:27.985197932 +0000
+@@ -399,42 +399,68 @@
+ #include <cstdlib>
+ extern "C" void n3dsLog(const char*, ...);
+ namespace {
+-const void* s_n3dsKeyTag[4096];
+-u16 s_n3dsKeyIdx[4096];
++// (Claude RC104) One word a slot (it was a pointer and a u16 in two tables, two cache lines a sample): the upper 20 bits are the rest of the
++// curve's address after the hash, the lower 12 the segment. It is only a hint, the segment is checked against the keys every time.
++u32 s_n3dsKeySlot[4096];
+ int s_n3dsKeyMode = -1;
+-u32 s_n3dsKeyHit, s_n3dsKeyMiss, s_n3dsKeyBad, s_n3dsKeyTagMiss;
++u32 s_n3dsKeyHit, s_n3dsKeyMiss, s_n3dsKeyBad;   // counted by N3DS_ANIM_MEMO=2 only
+ template <int S, typename T> inline int n3dsKeyBisect(f32 frame, const T* data, int num) {
+     int base = 0;
+     while (num > 1) { const int mid = num / 2; if (frame >= data[S * (base + mid)]) { base += mid; num -= mid; } else { num = mid; } }
+     return base;
+ }
+-template <int S, typename T> inline int n3dsKeySeg(f32 frame, const T* data, int maxFrame) {
++inline bool n3dsKeySpan(f32 frame, const BE(f32)* a, const BE(f32)* b) { return *a <= frame && frame < *b; }
++// whole-numbered keys: key <= frame is key <= floor(frame), without two conversions and two compares in the VFP. Another frame: false, the full look
++inline bool n3dsKeySpan(f32 frame, const BE(s16)* a, const BE(s16)* b) {
++    if (!(frame >= 0.0f && frame < 32768.0f)) return false;
++    const s32 whole = (s32)frame;
++    return (s32)(s16)*a <= whole && whole < (s32)(s16)*b;
++}
++enum { kN3dsKeyBefore = -1, kN3dsKeyAfter = -2 };
++inline u32 n3dsKeyHash(const void* data) { return u32(reinterpret_cast<uintptr_t>(data)) * 0x9E3779B1u; }   // odd factor: slot number and tag together are the whole address
++// the segment of last time, or the next one, when frame lies in it; else -1
++template <int S, typename T> inline __attribute__((always_inline)) int n3dsKeyHit(f32 frame, const T* data, int maxFrame) {
++    const u32 key = n3dsKeyHash(data);
++    u32& slot = s_n3dsKeySlot[key >> 20];
++    if (slot >> 12 != (key & 0xFFFFF)) return -1;
++    const int c = slot & 0xFFF;
++    if (c >= maxFrame - 1) return -1;
++    if (n3dsKeySpan(frame, &data[S * c], &data[S * (c + 1)])) return c;
++    if (c + 1 < maxFrame - 1 && c + 1 < 4096 && n3dsKeySpan(frame, &data[S * (c + 1)], &data[S * (c + 2)])) { slot = key << 12 | u32(c + 1); return c + 1; }
++    return -1;
++}
++template <int S, typename T> __attribute__((noinline)) int n3dsKeyFull(f32 frame, const T* data, int maxFrame) {
+     if (s_n3dsKeyMode < 0) { const char* e = getenv("N3DS_ANIM_MEMO"); s_n3dsKeyMode = (e && *e == '0') ? 0 : (e && *e == '2') ? 2 : 1; }
+-    const int mode = s_n3dsKeyMode;
+-    if (!mode) return n3dsKeyBisect<S>(frame, data, maxFrame);
+-    const uintptr_t a = reinterpret_cast<uintptr_t>(data);
+-    const u32 h = (u32(a) * 0x9E3779B1u) >> 20;
+-    int k = -1;
+-    if (s_n3dsKeyTag[h] != data) ++s_n3dsKeyTagMiss;
++    const int mode = s_n3dsKeyMode, k = mode == 2 ? n3dsKeyHit<S>(frame, data, maxFrame) : -1;
++    int r;
++    if (frame < data[0]) r = kN3dsKeyBefore;
++    else if (data[S * (maxFrame - 1)] <= frame) r = kN3dsKeyAfter;
+     else {
+-        const int c = s_n3dsKeyIdx[h];
+-        if (c < maxFrame - 1 && data[S * c] <= frame) {
+-            if (frame < data[S * (c + 1)]) k = c;
+-            else if (c + 1 < maxFrame - 1 && frame < data[S * (c + 2)]) k = c + 1;
+-        }
++        r = n3dsKeyBisect<S>(frame, data, maxFrame);
++        if (mode && r < 4096) { const u32 key = n3dsKeyHash(data); s_n3dsKeySlot[key >> 20] = key << 12 | u32(r); }
+     }
+-    if (k < 0) {
+-        k = n3dsKeyBisect<S>(frame, data, maxFrame);
+-        s_n3dsKeyTag[h] = data; s_n3dsKeyIdx[h] = u16(k); ++s_n3dsKeyMiss;
+-    } else {
+-        s_n3dsKeyIdx[h] = u16(k); ++s_n3dsKeyHit;
+-        if (mode == 2) { const int r = n3dsKeyBisect<S>(frame, data, maxFrame); if (r != k && s_n3dsKeyBad++ < 16) n3dsLog("[anim-memo] MISMATCH segment %d, bisect %d\n", k, r); }
++    if (mode == 2) {
++        if (k < 0) ++s_n3dsKeyMiss;
++        else { ++s_n3dsKeyHit; if (r != k && s_n3dsKeyBad++ < 16) n3dsLog("[anim-memo] MISMATCH segment %d, full look %d\n", k, r); }
++        if (((s_n3dsKeyHit + s_n3dsKeyMiss) & 0x3FFFF) == 0) n3dsLog("[anim-memo] verify: %u memo hits, %u full looks, %u differ\n", s_n3dsKeyHit, s_n3dsKeyMiss, s_n3dsKeyBad);
++    }
++    return r;
++}
++// the segment of the curve frame lies in, or one of the two above. (Claude RC104) The segment of last time comes before the looks at the first
++// and at the last key: for keys in time order key[k] <= frame < key[k+1] says that frame is not before the first and not at or after the last.
++template <int S, typename T> inline int n3dsKeySeg(f32 frame, const T* data, int maxFrame) {
++    if (__builtin_expect(s_n3dsKeyMode == 1, 1)) {
++        const int k = n3dsKeyHit<S>(frame, data, maxFrame);
++        if (__builtin_expect(k >= 0, 1)) return k;
+     }
+-    if (mode == 2 && ((s_n3dsKeyHit + s_n3dsKeyMiss) & 0x3FFFF) == 0) n3dsLog("[anim-memo] verify: %u memo hits, %u bisects (%u other curve in the slot), %u differ\n", s_n3dsKeyHit, s_n3dsKeyMiss, s_n3dsKeyTagMiss, s_n3dsKeyBad);
+-    return k;
++    return n3dsKeyFull<S>(frame, data, maxFrame);
+ }
+ }  // namespace
+-#define N3DS_KEY_BISECT(S) data += S * n3dsKeySeg<S>(frame, data, table->mMaxFrame);
++#define N3DS_KEY_LOOKUP(S) \
++        const int n3dsMax = table->mMaxFrame, n3dsSeg = n3dsKeySeg<S>(frame, data, n3dsMax); \
++        if (n3dsSeg == kN3dsKeyBefore) return data[1]; \
++        if (n3dsSeg == kN3dsKeyAfter) return data[S * (n3dsMax - 1) + 1]; \
++        data += S * n3dsSeg;
+ #else
+ #define N3DS_KEY_BISECT(S) { int num = table->mMaxFrame; while (num > 1) { int mid = num / 2; if (frame >= data[S * mid]) { data += S * mid; num -= mid; } else { num = mid; } } }
+ #endif
+@@ -442,6 +468,10 @@
+ /* 802F072C-802F0954       .text J3DGetKeyFrameInterpolationS__FfP18J3DAnmKeyTableBasePs */
+ f32 J3DGetKeyFrameInterpolationS(f32 frame, J3DAnmKeyTableBase* table, BE(s16)* data) {
+     if (table->mType == 0) {
++#ifdef __3DS__
++        N3DS_KEY_LOOKUP(3)
++        return J3DHermiteInterpolationS(frame, &data[0], &data[1], &data[2], &data[3], &data[4], &data[5]);
++#else
+         if (frame < data[0]) {
+             return data[1];
+         } else if (data[3 * (table->mMaxFrame - 1)] <= frame) {
+@@ -451,7 +481,12 @@
+ 
+             return J3DHermiteInterpolationS(frame, &data[0], &data[1], &data[2], &data[3], &data[4], &data[5]);
+         }
++#endif
+     } else {
++#ifdef __3DS__
++        N3DS_KEY_LOOKUP(4)
++        return J3DHermiteInterpolationS(frame, &data[0], &data[1], &data[3], &data[4], &data[5], &data[6]);
++#else
+         if (frame < data[0]) {
+             return data[1];
+         } else if (data[4 * (table->mMaxFrame - 1)] <= frame) {
+@@ -461,12 +496,17 @@
+ 
+             return J3DHermiteInterpolationS(frame, &data[0], &data[1], &data[3], &data[4], &data[5], &data[6]);
+         }
++#endif
+     }
+ }
+ 
+ template <typename T>
+ f32 J3DGetKeyFrameInterpolation(f32 frame, J3DAnmKeyTableBase* table, T* data) {
+     if (table->mType == 0) {
++#ifdef __3DS__
++        N3DS_KEY_LOOKUP(3)
++        return JMAHermiteInterpolation(frame, data[0], data[1], data[2], data[3], data[4], data[5]);
++#else
+         if (frame < data[0]) {
+             return data[1];
+         } else if (data[3 * (table->mMaxFrame - 1)] <= frame) {
+@@ -476,7 +516,12 @@
+ 
+             return JMAHermiteInterpolation(frame, data[0], data[1], data[2], data[3], data[4], data[5]);
+         }
++#endif
+     } else {
++#ifdef __3DS__
++        N3DS_KEY_LOOKUP(4)
++        return JMAHermiteInterpolation(frame, data[0], data[1], data[3], data[4], data[5], data[6]);
++#else
+         if (frame < data[0]) {
+             return data[1];
+         } else if (data[4 * (table->mMaxFrame - 1)] <= frame) {
+@@ -486,6 +531,7 @@
+ 
+             return JMAHermiteInterpolation(frame, data[0], data[1], data[3], data[4], data[5], data[6]);
+         }
++#endif
+     }
+ }
+ 
+diff -ruN a/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DJoint.cpp b/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DJoint.cpp
+--- a/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DJoint.cpp	2026-12-24 22:22:27.783696919 +0000
++++ b/SwitchWaker/game/src/JSystem/J3DGraphAnimator/J3DJoint.cpp	2026-12-24 22:22:27.990575835 +0000
+@@ -41,6 +41,10 @@
+         return;
+     }
+     N3DS_NOINIT J3DMtxCalcBasic mtxCalc;
++#ifdef __3DS__
++n3dsYounger:   // (Claude RC104) the younger ones in a loop, as the call at the end did in the same order: less stack, no prologue for each joint
++    __builtin_prefetch(node->getChild()); __builtin_prefetch(node->getYounger());
++#endif
+     MTXCopy(J3DSys::mCurrentMtx, mtxCalc.getBackupMtx());
+     mtxCalc.setBackupS(J3DSys::mCurrentS);
+     mtxCalc.setBackupParentS(J3DSys::mParentS);
+@@ -56,7 +60,12 @@
+     if (node->getCallBack()) {
+         node->getCallBack()(node, J3DNodeCBCalcTiming_Out);
+     }
++#ifdef __3DS__
++    node = node->getYounger();
++    if (node) goto n3dsYounger;
++#else
+     recursiveCalc(node->getYounger());
++#endif
+ }
+ 
+ /* 802F5090-802F525C       .text calcTransform__15J3DMtxCalcBasicFUsRC16J3DTransformInfo */
+diff -ruN a/SwitchWaker/game/src/JSystem/JParticle/JPAEmitter.cpp b/SwitchWaker/game/src/JSystem/JParticle/JPAEmitter.cpp
+--- a/SwitchWaker/game/src/JSystem/JParticle/JPAEmitter.cpp	2026-12-24 22:22:27.788514921 +0000
++++ b/SwitchWaker/game/src/JSystem/JParticle/JPAEmitter.cpp	2026-12-24 22:22:27.995767977 +0000
+@@ -343,10 +343,23 @@
+     return ptcl;
+ }
+ 
++#ifdef __3DS__
++// (Claude RC104) the next particle comes into the cache while this one is computed (a hint: no value is read, a null or a last one does no harm)
++#include "n3ds_hint.h"
++static inline __attribute__((always_inline)) void n3dsPrefetchParticle(const JSULink<JPABaseParticle>* next) {
++    static_assert(offsetof(JPABaseParticle, mLink) == 0 && sizeof(JPABaseParticle) > 0xC0 && sizeof(JPABaseParticle) <= 0xE0);
++    const char* p = n3dsHintBase(next);
++    N3DS_HINT(p, 0x00); N3DS_HINT(p, 0x20); N3DS_HINT(p, 0x40); N3DS_HINT(p, 0x60); N3DS_HINT(p, 0x80); N3DS_HINT(p, 0xA0); N3DS_HINT(p, 0xC0);
++}
++#endif
++
+ /* 8025D6E0-8025D7E0       .text calcParticle__14JPABaseEmitterFv */
+ void JPABaseEmitter::calcParticle() {
+     for (JSULink<JPABaseParticle> * link = mActiveParticles.getFirst(); link != NULL;) {
+         JSULink<JPABaseParticle> * next = link->getNext();
++#ifdef __3DS__
++        n3dsPrefetchParticle(next);
++#endif
+         JPABaseParticle * ptcl = (JPABaseParticle *) link->getObjectPtr();
+         ptcl->incFrame();
+         if (!ptcl->checkStatus(JPAPtclStts_UNK_80)) {
+@@ -373,6 +386,9 @@
+ void JPABaseEmitter::calcChild() {
+     for (JSULink<JPABaseParticle> * link = mChildParticles.getFirst(); link != NULL;) {
+         JSULink<JPABaseParticle> * next = link->getNext();
++#ifdef __3DS__
++        n3dsPrefetchParticle(next);
++#endif
+         JPABaseParticle * ptcl = (JPABaseParticle *) link->getObjectPtr();
+         ptcl->incFrame();
+         if (!ptcl->checkStatus(JPAPtclStts_UNK_80)) {
+diff -ruN a/SwitchWaker/game/src/SSystem/SComponent/c_cc_s.cpp b/SwitchWaker/game/src/SSystem/SComponent/c_cc_s.cpp
+--- a/SwitchWaker/game/src/SSystem/SComponent/c_cc_s.cpp	2026-12-24 22:22:27.790744926 +0000
++++ b/SwitchWaker/game/src/SSystem/SComponent/c_cc_s.cpp	2026-12-24 22:22:28.001379697 +0000
+@@ -62,6 +62,18 @@
+ }
+ #endif
+ 
++#ifdef __3DS__
++#include <cstring>
++static struct { const cCcS* of; s32 at, tg, co, all; } s_n3dsHigh;   // (Claude RC104) the highest counts since the last DrawClear of the list `of`
++static inline void n3dsHighMark(const cCcS* of, s32 at, s32 tg, s32 co, s32 all) {
++    if (s_n3dsHigh.of != of) return;
++    if (at > s_n3dsHigh.at) s_n3dsHigh.at = at;
++    if (tg > s_n3dsHigh.tg) s_n3dsHigh.tg = tg;
++    if (co > s_n3dsHigh.co) s_n3dsHigh.co = co;
++    if (all > s_n3dsHigh.all) s_n3dsHigh.all = all;
++}
++#endif
++
+ #define CHECK_FLOAT_RANGE(line, x) JUT_ASSERT(line, -1.0e32f < x && x < 1.0e32f);
+ #define CHECK_VEC3_RANGE(line, v) JUT_ASSERT(line, -1.0e32f < v.x && v.x < 1.0e32f && -1.0e32f < v.y && v.y < 1.0e32f && -1.0e32f < v.z && v.z < 1.0e32f)
+ #define CHECK_PVEC3_RANGE(line, v) JUT_ASSERT(line, -1.0e32f < v->x && v->x < 1.0e32f && -1.0e32f < v->y && v->y < 1.0e32f && -1.0e32f < v->z && v->z < 1.0e32f)
+@@ -72,6 +84,9 @@
+ 
+ /* 80242C50-80242CE4       .text Ct__4cCcSFv */
+ void cCcS::Ct() {
++#ifdef __3DS__
++    s_n3dsHigh.of = NULL;   // the next DrawClear clears everything
++#endif
+     for (u32 i = 0; i < ARRAY_SIZE(mpObjAt); i++)
+         mpObjAt[i] = NULL;
+     for (u32 i = 0; i < ARRAY_SIZE(mpObjTg); i++)
+@@ -559,6 +574,9 @@
+     ChkAtTg();
+     ChkCo();
+     MoveAfterCheck();
++#ifdef __3DS__
++    n3dsHighMark(this, mObjAtCount, mObjTgCount, mObjCoCount, mObjCount);
++#endif
+     mObjAtCount = 0;
+     mObjTgCount = 0;
+     mObjCoCount = 0;
+@@ -567,6 +585,19 @@
+ 
+ /* 802448F8-8024498C       .text DrawClear__4cCcSFv */
+ void cCcS::DrawClear() {
++#ifdef __3DS__
++    // (Claude RC104) only Set writes entries, from 0 up to a count, and Move and this function are the only ones to put the counts back: entries at and
++    // above the highest count since the last clear are null already. 10 KB (320 cache lines) a tick were written, a few hundred entries used.
++    if (s_n3dsHigh.of == this) {
++        n3dsHighMark(this, mObjAtCount, mObjTgCount, mObjCoCount, mObjCount);
++        memset(mpObjAt, 0, s_n3dsHigh.at * sizeof(mpObjAt[0])); memset(mpObjTg, 0, s_n3dsHigh.tg * sizeof(mpObjTg[0]));
++        memset(mpObjCo, 0, s_n3dsHigh.co * sizeof(mpObjCo[0])); memset(mpObj, 0, s_n3dsHigh.all * sizeof(mpObj[0]));
++        s_n3dsHigh = {this, 0, 0, 0, 0};
++        mObjAtCount = mObjTgCount = mObjCoCount = mObjCount = 0;
++        return;
++    }
++    s_n3dsHigh = {this, 0, 0, 0, 0};   // the first time, or another list: everything
++#endif
+     for (u32 i = 0; i < ARRAY_SIZE(mpObjAt); i++)
+         mpObjAt[i] = NULL;
+     mObjAtCount = 0;
+diff -ruN a/SwitchWaker/game/src/d/d_event_manager.cpp b/SwitchWaker/game/src/d/d_event_manager.cpp
+--- a/SwitchWaker/game/src/d/d_event_manager.cpp	2026-12-24 22:22:27.808759115 +0000
++++ b/SwitchWaker/game/src/d/d_event_manager.cpp	2026-12-24 22:22:28.006196228 +0000
+@@ -135,8 +135,18 @@
+     }
+ }
+ 
++#ifdef __3DS__
++struct N3dsIdxMemo { const dEvDtEvent_c* events; s32 num; s16 idx; char name[34]; };   // (Claude RC104) see getEventIdx
++static N3dsIdxMemo s_n3dsIdxMemo[8];
++static u32 s_n3dsIdxNext;
++static void n3dsForgetIdx() { for (N3dsIdxMemo& m : s_n3dsIdxMemo) m.events = NULL; }
++#endif
++
+ /* 80073BC0-80073C94       .text setData__16dEvent_manager_cFPCc */
+ void dEvent_manager_c::setData(const char* data) {
++#ifdef __3DS__
++    n3dsForgetIdx();
++#endif
+     if (data == NULL)
+         return;
+ 
+@@ -180,6 +190,9 @@
+ 
+ /* 80073C94-80073D10       .text create__16dEvent_manager_cFv */
+ BOOL dEvent_manager_c::create() {
++#ifdef __3DS__
++    n3dsForgetIdx();
++#endif
+     mList.init();
+     mCameraPlay = 0;
+     mException.init();
+@@ -190,6 +203,9 @@
+ 
+ /* 80073D10-80073D54       .text remove__16dEvent_manager_cFv */
+ void dEvent_manager_c::remove() {
++#ifdef __3DS__
++    n3dsForgetIdx();
++#endif
+     mList.init();
+     mCameraPlay = 0;
+     mException.init();
+@@ -318,11 +334,24 @@
+         dEvDtEvent_c* event;
+         s32 i;
+ 
++#ifdef __3DS__
++        // (Claude RC104) some 270 events, nearly always none of them ordered or playing: nothing is called in the first pass then, so the other three
++        // would find nothing either. The state lies in another cache line for each event: a few are asked for ahead (a hint, no read).
++        bool n3dsAny = false;
++#endif
+         for (i = 0; i < mList.mHeaderP->eventNum; i++) {
+             event = &mList.mEventP[i];
++#ifdef __3DS__
++            __builtin_prefetch((const char*)&event->mEventState + 4 * sizeof(dEvDtEvent_c));
++            const s32 n3dsState = event->mEventState;
++            if (n3dsState == dEvDtEvent_c::PLAY_e || n3dsState == dEvDtEvent_c::ORDER_e) n3dsAny = true;
++#endif
+             if (event->mEventState == dEvDtEvent_c::PLAY_e && event->finish_check())
+                 closeProc(event);
+         }
++#ifdef __3DS__
++        if (!n3dsAny) return;
++#endif
+ 
+         for (i = 0; i < mList.mHeaderP->eventNum; i++) {
+             event = &mList.mEventP[i];
+@@ -371,6 +400,26 @@
+     if (eventName == NULL)
+         return -1;
+ 
++#ifdef __3DS__
++    // (Claude RC104) the same few names are looked up every tick (the talk and item events), each time through some 270 event names in 270 cache lines.
++    // The last answers are kept, by the name itself; setData, create and remove forget them (the names of a list do not change while it is in use).
++    const u32 n3dsLen = strlen(eventName);
++    if (n3dsLen < sizeof(s_n3dsIdxMemo[0].name)) {
++        for (N3dsIdxMemo& m : s_n3dsIdxMemo)
++            if (m.events == mList.mEventP && m.num == mList.mHeaderP->eventNum && memcmp(m.name, eventName, n3dsLen + 1) == 0) return m.idx;
++    }
++    s16 n3dsIdx = -1;
++    for (s32 i = 0; i < mList.mHeaderP->eventNum; i++) {
++        const char* name = mList.mEventP[i].getName();
++        __builtin_prefetch(name + 4 * sizeof(dEvDtEvent_c));
++        if (*name == *eventName && strcmp(eventName, name) == 0) { n3dsIdx = i; break; }
++    }
++    if (n3dsLen < sizeof(s_n3dsIdxMemo[0].name) && mList.mEventP != NULL) {
++        N3dsIdxMemo& m = s_n3dsIdxMemo[s_n3dsIdxNext++ % ARRAY_SIZE(s_n3dsIdxMemo)];
++        memcpy(m.name, eventName, n3dsLen + 1); m.events = mList.mEventP; m.num = mList.mHeaderP->eventNum; m.idx = n3dsIdx;
++    }
++    return n3dsIdx;
++#endif
+     for (s32 i = 0; i < mList.mHeaderP->eventNum; i++) {
+         if (strcmp(eventName, mList.mEventP[i].getName()) == 0)
+             return i;
+diff -ruN a/SwitchWaker/game/src/d/d_flower.cpp b/SwitchWaker/game/src/d/d_flower.cpp
+--- a/SwitchWaker/game/src/d/d_flower.cpp	2026-12-24 22:22:27.808869550 +0000
++++ b/SwitchWaker/game/src/d/d_flower.cpp	2026-12-24 22:22:28.011945296 +0000
+@@ -283,6 +283,9 @@
+ 
+ /* 800C04A4-800C05B8       .text __ct__16dFlower_packet_cFv */
+ dFlower_packet_c::dFlower_packet_c() {
++#ifdef __3DS__
++    mN3dsHigh = 0;
++#endif
+     dFlower_data_c* pData = mData;
+     for(int i = 0; i < ARRAY_SIZE(mData); i++, pData++) {
+         cLib_setBit<u8>(pData->field_0x00, 0);
+@@ -577,7 +580,12 @@
+     const bool n3dsScaled = n3dsFar != mDoLib_clipper::getFar();
+     if (n3dsScaled) mDoLib_clipper::changeFar(n3dsFar);
+ #endif
++#ifdef __3DS__
++    for(int i = 0; i < (int)mN3dsHigh; i++, pData++) {   // the rest has no state bits
++        __builtin_prefetch(pData + 2);
++#else
+     for(int i = 0; i < ARRAY_SSIZE(mData); i++, pData++) {
++#endif
+         if(cLib_checkBit<u8>(pData->field_0x00, 0x2)) {
+             cLib_calcTimer(&pData->field_0x03);
+ 
+@@ -662,6 +670,9 @@
+     mRoom[roomNo].newData(param_1);
+ 
+     field_0x0010 = param_2;
++#ifdef __3DS__
++    if (param_2 + 1 > mN3dsHigh) mN3dsHigh = param_2 + 1;
++#endif
+ }
+ 
+ /* 800C10D4-800C121C       .text newData__16dFlower_packet_cFScR4cXyziSc */
+diff -ruN a/SwitchWaker/game/src/d/d_grass.cpp b/SwitchWaker/game/src/d/d_grass.cpp
+--- a/SwitchWaker/game/src/d/d_grass.cpp	2026-12-24 22:22:27.808990206 +0000
++++ b/SwitchWaker/game/src/d/d_grass.cpp	2026-12-24 22:22:28.017643689 +0000
+@@ -229,6 +229,9 @@
+     for (s32 i = 0; i < ARRAY_SIZE(mGrassData); i++, data++)
+         data->mState = 0;
+     mNextIdx = 0;
++#ifdef __3DS__
++    mN3dsHigh = 0;
++#endif
+     dGrass_anm_c* anm = mGrassAnm;
+     for (s32 i = 0; i < ARRAY_SIZE(mGrassAnm); i++, anm++)
+         anm->mState = 0;
+@@ -488,7 +491,12 @@
+     s32 numPerFrame = 0;
+ 
+     mDoLib_clipper::changeFar(N3DS_FOLIAGE_FAR(mDoLib_clipper::getFar() * 1.6363636f));
++#ifdef __3DS__
++    for (int i = 0; i < (s32)mN3dsHigh; i++) {   // the rest has mState 0
++        __builtin_prefetch(data + 2);
++#else
+     for (int i = 0; i < (s32)ARRAY_SIZE(mGrassData); i++) {
++#endif
+         if (data->mState != 0) {
+             if (data->mState == 1 && numPerFrame < 30) {
+                 data->mPos.y = checkGroundY(data->mPos);
+@@ -536,6 +544,9 @@
+     data->mItemIdx = itemIdx;
+     mGrassRoom[i_roomNo].newData(data);
+     mNextIdx = nextIdx;
++#ifdef __3DS__
++    if (nextIdx + 1 > mN3dsHigh) mN3dsHigh = nextIdx + 1;
++#endif
+ }
+ 
+ /* 800785C0-800786FC       .text newData__15dGrass_packet_cFR4cXyziSc */
+diff -ruN a/SwitchWaker/game/src/d/d_s_play.cpp b/SwitchWaker/game/src/d/d_s_play.cpp
+--- a/SwitchWaker/game/src/d/d_s_play.cpp	2026-12-24 22:22:27.811764407 +0000
++++ b/SwitchWaker/game/src/d/d_s_play.cpp	2026-12-24 22:22:28.023315425 +0000
+@@ -47,6 +47,9 @@
+ #include "m_Do/m_Do_graphic.h"
+ #include "m_Do/m_Do_machine.h"
+ #include <stdio.h>
++#ifdef __3DS__
++#include "n3ds_hint.h"
++#endif
+ #if TARGET_PC
+ #include "pc/pc_harness.h"
+ #endif
+@@ -429,6 +432,11 @@
+     if (!n3dsDrawOff)
+ #endif
+     for (create_tag_class* i = fopDwIt_Begin(); i != NULL; i = fopDwIt_Next(i)) {
++#ifdef __3DS__
++        // (Claude RC104) as fpcLnIt_MethodCall: hints for the next one of the same priority
++        const char* next = n3dsHintBase(i->mNode.mpNextNode) - offsetof(fopAc_ac_c, draw_tag);
++        N3DS_HINT(next, 0x00); N3DS_HINT(next, 0xA0); N3DS_HINT(next, 0xE0); N3DS_HINT(next, 0x1C0); N3DS_HINT(next, 0x1E0); N3DS_HINT(next, 0x200); N3DS_HINT(next, 0x220);
++#endif
+         fpcM_Draw(i->mpTagData);
+     }
+ #if TARGET_PC
+diff -ruN a/SwitchWaker/game/src/f_op/f_op_actor_mng.cpp b/SwitchWaker/game/src/f_op/f_op_actor_mng.cpp
+--- a/SwitchWaker/game/src/f_op/f_op_actor_mng.cpp	2026-12-24 22:22:27.813272913 +0000
++++ b/SwitchWaker/game/src/f_op/f_op_actor_mng.cpp	2026-12-24 22:22:28.028602333 +0000
+@@ -1559,12 +1559,28 @@
+     return NULL;
+ }
+ 
++#ifdef __3DS__
++struct N3dsNameSearch { const dStage_objectNameInf* inf; const fopAcM_search_prm* prm; };
++static fopAc_ac_c* n3dsFindNamedCB(fopAc_ac_c* it, void* i_search) {   // fopAcM_findObjectCB with the name looked up already
++    const N3dsNameSearch* s = (const N3dsNameSearch*)i_search;
++    if (s->inf->procname == fopAcM_GetProfName(it) && s->inf->argument == it->argument && (s->prm->prm_mask == 0 || s->prm->parameter == (fopAcM_GetParam(it) & s->prm->prm_mask)))
++        return it;
++    return NULL;
++}
++#endif
++
+ /* 80028410-80028448       .text fopAcM_searchFromName__FPcUlUl */
+ fopAc_ac_c* fopAcM_searchFromName(char* pProcName, u32 paramMask, u32 parameter) {
+     fopAcM_search_prm param;
+     param.procname = pProcName;
+     param.prm_mask = paramMask;
+     param.parameter = parameter;
++#ifdef __3DS__
++    // (Claude RC104) the name is looked up once a search, not once for each actor (up to 800 string compares each time, some ms with 150 actors)
++    N3dsNameSearch search = {dStage_searchName(pProcName), &param};
++    if (search.inf == NULL) return NULL;
++    return fopAcM_Search((fopAcIt_JudgeFunc)n3dsFindNamedCB, &search);
++#endif
+     return fopAcM_Search((fopAcIt_JudgeFunc)fopAcM_findObjectCB, &param);
+ }
+ 
+diff -ruN a/SwitchWaker/game/src/f_op/f_op_draw_iter.cpp b/SwitchWaker/game/src/f_op/f_op_draw_iter.cpp
+--- a/SwitchWaker/game/src/f_op/f_op_draw_iter.cpp	2026-12-24 22:22:27.813396787 +0000
++++ b/SwitchWaker/game/src/f_op/f_op_draw_iter.cpp	2026-12-24 22:22:28.033693505 +0000
+@@ -12,6 +12,20 @@
+ 
+ /* 8003C640-8003C684       .text fopDwIt_GetTag__Fv */
+ create_tag_class* fopDwIt_GetTag() {
++#ifdef __3DS__
++    // (Claude RC104) the next list with a set bit instead of a look into each of the 1000 heads (12 KB, 375 cache lines a tick, nearly all of them empty).
++    // A bit of a list that turns out empty is cleared here; one that is added to during the walk gets its bit before the walk reaches it.
++    for (u32 id = (u32)(l_fopDwTg_id + 1); id < (u32)g_fopDwTg_Queue.mNumLists; id++) {
++        const u32 rest = g_n3dsDwTgUsed[id >> 5] >> (id & 31);
++        if (rest == 0) { id |= 31; continue; }
++        id += __builtin_ctz(rest);
++        create_tag_class* tag = (create_tag_class*)g_fopDwTg_Queue.mpLists[id].mpHead;
++        if (tag != NULL) { l_fopDwTg_id = (s32)id; return tag; }
++        g_n3dsDwTgUsed[id >> 5] &= ~(1u << (id & 31));
++    }
++    if (l_fopDwTg_id < g_fopDwTg_Queue.mNumLists - 1) l_fopDwTg_id = g_fopDwTg_Queue.mNumLists - 1;
++    return NULL;
++#endif
+     while (l_fopDwTg_id + 1 < g_fopDwTg_Queue.mNumLists) {
+         l_fopDwTg_id++;
+ 
+diff -ruN a/SwitchWaker/game/src/f_op/f_op_draw_tag.cpp b/SwitchWaker/game/src/f_op/f_op_draw_tag.cpp
+--- a/SwitchWaker/game/src/f_op/f_op_draw_tag.cpp	2026-12-24 22:22:27.813411781 +0000
++++ b/SwitchWaker/game/src/f_op/f_op_draw_tag.cpp	2026-12-24 22:22:28.039490595 +0000
+@@ -9,8 +9,14 @@
+ #include "global.h"
+ 
+ node_lists_tree_class g_fopDwTg_Queue = {NULL, 0};
++#ifdef __3DS__
++u32 g_n3dsDwTgUsed[32];
++#endif
+ 
+ void fopDwTg_ToDrawQ(create_tag_class* i_createTag, int i_priority) {
++#ifdef __3DS__
++    if ((u32)i_priority < 1000) g_n3dsDwTgUsed[(u32)i_priority >> 5] |= 1u << (i_priority & 31);   // the only place that adds to the queue
++#endif
+     cTg_AdditionToTree(&g_fopDwTg_Queue, i_priority, i_createTag);
+ }
+ 
+@@ -24,6 +30,6 @@
+ }
+ 
+ void fopDwTg_CreateQueue() {
+-    static node_list_class lists[1000];
++    static node_list_class lists[1000];   // the size of g_n3dsDwTgUsed
+     cTr_Create(&g_fopDwTg_Queue, lists, ARRAY_SIZE(lists));
+ }
+diff -ruN a/SwitchWaker/game/src/f_pc/f_pc_line_iter.cpp b/SwitchWaker/game/src/f_pc/f_pc_line_iter.cpp
+--- a/SwitchWaker/game/src/f_pc/f_pc_line_iter.cpp	2026-12-24 22:22:27.814119687 +0000
++++ b/SwitchWaker/game/src/f_pc/f_pc_line_iter.cpp	2026-12-24 22:22:28.044902008 +0000
+@@ -9,12 +9,22 @@
+ #include "f_pc/f_pc_base.h"
+ #include "f_pc/f_pc_layer.h"
+ #include "f_pc/f_pc_line.h"
++#ifdef __3DS__
++#include "n3ds_hint.h"
++#endif
+ 
+ /* 80040198-80040200       .text fpcLnIt_MethodCall__FP16create_tag_classP13method_filter */
+ static s32 fpcLnIt_MethodCall(create_tag_class* i_createTag, method_filter* i_filter) {
+     layer_class* pLayer = static_cast<base_process_class*>(i_createTag->mpTagData)->mLyTg.mpLayer;
+     layer_class* pCurLayer = fpcLy_CurrentLayer();
+     s32 ret;
++#ifdef __3DS__
++    // (Claude RC104) the next process of the line comes into the cache while this one runs: the lines its framework calls read before its own code
++    // (base process, methods, actor status and position). Hints only: nothing is read, and a process that is deleted meanwhile does no harm.
++    const char* next = n3dsHintBase(i_createTag->mNode.mpNextNode) - offsetof(base_process_class, mLnTg);
++    N3DS_HINT(next, 0x00); N3DS_HINT(next, 0x20); N3DS_HINT(next, 0x40); N3DS_HINT(next, 0xA0); N3DS_HINT(next, 0xE0);
++    N3DS_HINT(next, 0x100); N3DS_HINT(next, 0x1C0); N3DS_HINT(next, 0x1E0); N3DS_HINT(next, 0x200); N3DS_HINT(next, 0x220);
++#endif
+ 
+     fpcLy_SetCurrentLayer(pLayer);
+     ret = cTgIt_MethodCall(i_createTag, i_filter);
+diff -ruN a/hw6/src/draw.h b/hw6/src/draw.h
+--- a/hw6/src/draw.h	2026-12-24 22:22:27.833531344 +0000
++++ b/hw6/src/draw.h	2026-12-24 22:22:28.049571601 +0000
+@@ -8,6 +8,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "import_blockers.h"
+ #include "pipeline.h"
+ #include "translate.h"
+ #include "vtx.h"
+@@ -23,7 +24,7 @@
+   TevMaterial tev;                    // stage.texmap = GX texmap or -1, stage.texcoord = GX texcoord or -1, stage.rasChan 0 = COLOR0A0
+   bool indirect = false;              // indirect texturing configured (dropped: the base texture is drawn unwarped; flagged)
+   uint32_t indRaw[4] = {};            // (Claude v106 diag) BP 0x10..0x13 (TEV stages 0..3 indirect words), BP 0x27 in indRaw[3] high byte unused
+-  std::vector<std::string> importBlockers;   // things the GX->model conversion could not represent (compare ops, ...): passed through
++  ImportBlockers importBlockers;      // things the GX->model conversion could not represent (compare ops, ...): passed through
+   VtxSetup vtx;                       // color0 / alpha0 channels; texgen[i] = GX_TEXCOORDi. Attribute registers are assigned here, not by the caller
+   int numPosMtx = 1;                  // position matrices the draw can index (1: no per-vertex index)
+   GxAlphaCompare alpha;
+diff -ruN a/hw6/src/drawcache.cpp b/hw6/src/drawcache.cpp
+--- a/hw6/src/drawcache.cpp	2026-12-24 22:22:27.833549715 +0000
++++ b/hw6/src/drawcache.cpp	2026-12-24 22:22:28.054705528 +0000
+@@ -81,8 +81,7 @@
+   H.u(g.tev.stages.size());
+   H.u(materialContentHash(g.tev.stages, [](const std::vector<TevStage>& x) { Hasher C; for (const TevStage& t : x) feed(C, t); return contentWord(C); }));   // (Claude v148v)
+   H.u(g.indirect);
+-  H.u(g.importBlockers.size());
+-  for (const std::string& b : g.importBlockers) H.s(b);
++  H.u(g.importBlockers.id());   // (Claude) equal ids <=> equal lists; was every byte of every string
+   feed(H, g.vtx);
+   H.u(uint64_t(int64_t(g.numPosMtx)));
+   H.u(g.alpha.comp0); H.u(g.alpha.ref0); H.u(g.alpha.op); H.u(g.alpha.comp1); H.u(g.alpha.ref1);
+diff -ruN a/hw6/src/gxstate.cpp b/hw6/src/gxstate.cpp
+--- a/hw6/src/gxstate.cpp	2026-12-24 22:22:27.833886579 +0000
++++ b/hw6/src/gxstate.cpp	2026-12-24 22:22:28.059561454 +0000
+@@ -7,6 +7,8 @@
+ #include <cmath>
+ #include <cstring>
+ #include <cstdlib>
++#include <map>
++#include <mutex>
+ #include <utility>
+ 
+ thread_local uint64_t g_t2pStateProf[8];   // (Claude v100) state decode sections, read by the [prof-state] log line
+@@ -125,6 +127,7 @@
+     swapTab[t][2] = uint8_t(b & 3); swapTab[t][3] = uint8_t((b >> 2) & 3);
+   }
+   D.tev.stages.clear();
++  std::vector<std::string> blockers;
+   for (int s = 0; s < S.numTevStages; s++) {
+     TevStage st;
+     const uint32_t cv = bp(r, 0xC0 + 2 * s), av = bp(r, 0xC1 + 2 * s);
+@@ -155,7 +158,7 @@
+         if (!eq && kind == 0) t.cmp = 1;
+         else if (!eq && kind == 3 && ch == 1) t.cmp = 2;
+         else if (!eq && kind == 3 && ch == 0) t.cmp = 3;
+-        else D.importBlockers.push_back("stage " + num(s) + ": TEV " + (ch == 0 ? "colour" : "alpha") + " compare (" + kKinds[ch][kind] + (eq ? " ==" : " >") + "), not modelled");
++        else blockers.push_back("stage " + num(s) + ": TEV " + (ch == 0 ? "colour" : "alpha") + " compare (" + kKinds[ch][kind] + (eq ? " ==" : " >") + "), not modelled");
+         t.bias = 0; t.scale = 1; t.sub = false;
+       } else {
+         t.bias = bias == 1 ? 0.5f : (bias == 2 ? -0.5f : 0.0f);
+@@ -172,13 +175,13 @@
+     for (Leaf l : c.in) { if (l == L_KONST) readsK = true; if (l == L_RASC || l == L_RASA) readsRas = true; }
+     bool readsKa = false;
+     for (Leaf l : a.in) { if (l == L_KONST) readsKa = true; if (l == L_KONSTC) readsK = true; if (l == L_RASA || l == L_RASC) readsRas = true; }
+-    if (!kcOk && readsK) D.importBlockers.push_back("stage " + num(s) + ": invalid konstant colour selection " + num(kcsel));
+-    if (!kaOk && readsKa) D.importBlockers.push_back("stage " + num(s) + ": invalid konstant alpha selection " + num(kasel));
++    if (!kcOk && readsK) blockers.push_back("stage " + num(s) + ": invalid konstant colour selection " + num(kcsel));
++    if (!kaOk && readsKa) blockers.push_back("stage " + num(s) + ": invalid konstant alpha selection " + num(kasel));
+     // raster channel
+     if (chan == 0 || chan == 1) st.rasChan = chan;
+     else {
+       st.rasChan = 0;
+-      if (readsRas) D.importBlockers.push_back("stage " + num(s) + ": reads the raster colour but its channel is " + (chan == 7 ? "COLOR_NULL (zero)" : "alpha bump") + ", not modelled");
++      if (readsRas) blockers.push_back("stage " + num(s) + ": reads the raster colour but its channel is " + (chan == 7 ? "COLOR_NULL (zero)" : "alpha bump") + ", not modelled");
+     }
+     // swaps
+     const int rasSel = av & 3, texSel = (av >> 2) & 3;
+@@ -188,6 +191,7 @@
+     if (s == 0) D.indRaw[3] = bp(r, 0x27) | (((r.bp[0] >> 16) & 7u) << 24);
+     D.tev.stages.push_back(st);
+   }
++  D.importBlockers = ImportBlockers(blockers);
+ }
+ 
+ // ---------------------------------------------------------------- vertex channels, texgens
+@@ -304,8 +308,8 @@
+ namespace {
+ bool g_stateMemo = true;
+ // TEV: decodeTev reads GEN_MODE's stage count and BP 0x10..0x1F (indirect), 0x28..0x2F (TREF), 0xC0..0xDF (combiners), 0xF6..0xFD (swap / ksel); it writes
+-// D.tev.stages, appends D.importBlockers (empty before it: the state is fresh) and may set D.indirect.
+-struct TevMemo { uint32_t hash=0; bool valid = false; uint32_t key[65]; MaterialVector<TevStage> stages; std::vector<std::string> blockers; bool indirect = false; uint32_t indRaw[4] = {}; };
++// D.tev.stages, sets D.importBlockers and may set D.indirect.
++struct TevMemo { uint32_t hash=0; bool valid = false; uint32_t key[65]; MaterialVector<TevStage> stages; ImportBlockers blockers; bool indirect = false; uint32_t indRaw[4] = {}; };
+ // texgens (only without notes: with notes decodeTexGens also reads the vertex descriptor): XF 0x1012, 0x1018, 0x1019, 0x1040..0x1047, 0x1050..0x1057, numTexGens.
+ struct TexGenMemo { uint32_t hash=0; bool valid = false; uint32_t key[20]; MaterialVector<VtxTexGen> texgen; };
+ // one texmap: its five BP words, whether TX_SETIMAGE0 was written and the Aurora address -> the binding and its texmapScaled bit.
+@@ -744,4 +748,12 @@
+  return true;
+ }
+ 
++// (Claude) import_blockers.h: a map's elements do not move
++const InternedBlockers* internImportBlockers(const std::vector<std::string>& list) {
++  if (list.empty()) return &kNoImportBlockers;
++  static std::mutex m; static std::map<std::vector<std::string>, uint32_t> lists;
++  std::lock_guard<std::mutex> g(m);
++  return &*lists.try_emplace(list, uint32_t(lists.size() + 1)).first;
++}
++
+ }  // namespace t2p
+diff -ruN a/hw6/src/import_blockers.h b/hw6/src/import_blockers.h
+--- a/hw6/src/import_blockers.h	1970-01-01 00:00:00.000000000 +0000
++++ b/hw6/src/import_blockers.h	2026-12-24 22:22:28.065234839 +0000
+@@ -0,0 +1,41 @@
++// (Claude) GxDrawState::importBlockers as one pointer. The list is decided by a draw's TEV registers (gxstate.cpp decodeTev), so a session has a handful of
++// different ones, but every recorded draw event carried its own vector of strings: copied (one allocation per string) for each event on the decoder core, freed on
++// the render core, compared string by string in every draw-key check. Lists are interned instead: one constant copy per distinct list, never freed (like
++// c3dplan.cpp's uniform names), so copying is a word and equal lists are the same pointer. The lock is taken only when a list is made (a TEV memo miss).
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <new>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace t2p {
++
++using InternedBlockers = std::pair<const std::vector<std::string>, uint32_t>;   // the list and its number (1, 2, ... in order of appearance)
++inline constinit const InternedBlockers kNoImportBlockers{{}, 0};
++const InternedBlockers* internImportBlockers(const std::vector<std::string>& list);   // gxstate.cpp; the same pointer for equal lists, &kNoImportBlockers for the empty one
++
++class ImportBlockers {
++ public:
++  ImportBlockers() = default;
++  explicit ImportBlockers(const std::vector<std::string>& list) : p_(internImportBlockers(list)) {}
++  ImportBlockers(const ImportBlockers&) = default;
++  ImportBlockers& operator=(const ImportBlockers&) = default;
++  // Never does anything (p_ is never null). It has the one test ~vector had, so the functions with a GxDrawState in them (renderFrame, the compile cache) keep
++  // the control flow their recorded profile (n3ds/pgo/hw6) was taken with; GCC drops the profile of a function whose flow changed.
++  ~ImportBlockers() { if (__builtin_expect(!p_, 0)) ::operator delete(const_cast<InternedBlockers*>(p_)); }
++  bool empty() const { return p_->first.empty(); }
++  size_t size() const { return p_->first.size(); }
++  uint32_t id() const { return p_->second; }   // equal ids <=> equal lists (this run only: nothing on the card may depend on it)
++  void clear() { p_ = &kNoImportBlockers; }
++  const std::string& operator[](size_t i) const { return p_->first[i]; }
++  std::vector<std::string>::const_iterator begin() const { return p_->first.begin(); }
++  std::vector<std::string>::const_iterator end() const { return p_->first.end(); }
++  friend bool operator==(const ImportBlockers& a, const ImportBlockers& b) { return a.p_ == b.p_; }
++
++ private:
++  const InternedBlockers* p_ = &kNoImportBlockers;   // never null
++};
++
++}  // namespace t2p
+diff -ruN a/hw6/src/texcache.cpp b/hw6/src/texcache.cpp
+--- a/hw6/src/texcache.cpp	2026-12-24 22:22:27.834624799 +0000
++++ b/hw6/src/texcache.cpp	2026-12-24 22:22:28.070674241 +0000
+@@ -256,7 +256,26 @@
+ 
+ }  // namespace
+ 
+-uint64_t sampleHashOf(const uint8_t* p, size_t n, size_t sampleBytes) { return sampleHashOfImpl(p, n, sampleBytes); }
++// The producer's check of every bound texture at the end of a frame (gpu_3ds.cpp snapshotSkip). (Claude) sampleHashOfImpl's value; each piece lies in cache lines
++// nobody touched, so the next piece is asked for while this one is hashed (hints inside [p, p + n) only).
++uint64_t sampleHashOf(const uint8_t* p, size_t n, size_t sampleBytes) {
++#if defined(__3DS__) || defined(T2P_TEST_SAMPLE_HASH)
++  if (n > sampleBytes && sampleBytes >= 64) {
++    const size_t piece = sampleBytes / 8;
++    uint64_t h = n;
++    const uint8_t* at = p;
++    for (int i = 0; i < 8; i++) {
++      const uint8_t* const next = p + (n - piece) * size_t(i < 7 ? i + 1 : 7) / 7;
++      for (size_t o = 0; o < piece; o += 32) __builtin_prefetch(next + o);
++      __builtin_prefetch(next + piece - 1);
++      h = hashBytes(at, piece, h);
++      at = next;
++    }
++    return h;
++  }
++#endif
++  return sampleHashOfImpl(p, n, sampleBytes);
++}
+ 
+ // (Claude v102) known-texture table
+ namespace {
+diff -ruN a/hw6/src3ds/renderer3ds.cpp b/hw6/src3ds/renderer3ds.cpp
+--- a/hw6/src3ds/renderer3ds.cpp	2026-12-24 22:22:27.835572020 +0000
++++ b/hw6/src3ds/renderer3ds.cpp	2026-12-24 22:22:28.076063565 +0000
+@@ -15,6 +15,7 @@
+ #include <optional>
+ #include "packet_oracle3ds.h"
+ extern "C" void n3dsLog(const char* fmt, ...);
++extern "C" int n3dsLoggingOn(void);
+ namespace t2p { extern bool g_tevPartsLean; }   // (Claude v166) backend3ds.cpp
+ extern "C" void n3dsLog(const char* fmt, ...);   // (Claude v169 diag) main_3ds.cpp
+ extern "C" void n3dsPresentPace(void) __attribute__((weak));
+@@ -3565,9 +3566,10 @@
+   D.index = index;
+   // (Claude v181) a single draw that takes over 250 ms (console Pjavdou entry: one draw held the renderer 8 s) says where the time went
+   struct N3dsSlowDraw {
+-    u64 t0 = svcGetSystemTick(), tPlan = 0, tDraw = 0; size_t sh0 = 0; uint64_t conv0 = 0, pack0 = 0; uint32_t verts = 0, tris = 0; int index = 0;
++    u64 t0 = n3dsLoggingOn() ? svcGetSystemTick() : 0, tPlan = 0, tDraw = 0; size_t sh0 = 0; uint64_t conv0 = 0, pack0 = 0; uint32_t verts = 0, tris = 0; int index = 0;
+     bool twoPass = false, segs = false; const C3dShaderCache* sc = nullptr; const TextureCache* tc = nullptr; const DrawReport* d = nullptr;
+     ~N3dsSlowDraw() {
++      if (!t0) return;   // (Claude) logging off: the line below would be dropped, so no kernel calls for it (2 per full-path draw)
+       const u64 t = svcGetSystemTick(), dt = t - t0;
+       if (dt < u64(SYSCLOCK_ARM11 / 4)) return;
+       const double k = 1000.0 / double(SYSCLOCK_ARM11);
+diff -ruN a/n3ds/build.sh b/n3ds/build.sh
+--- a/n3ds/build.sh	2026-12-24 22:22:27.821958475 +0000
++++ b/n3ds/build.sh	2026-12-24 22:22:28.082531712 +0000
+@@ -34,9 +34,9 @@
+   # worker, which the pthread wrapper puts on core 1; Inline = no worker) and a 6 MiB async-buffer drain limit (64 MiB on PC), GXFrameBuffer.cpp without the WebGPU copy path
+   mkdir -p gen
+   A=$SW/build/native-linux/_deps/aurora-src/lib
+-  sed -e 's/^constexpr auto kProcessingMode = ProcessingMode::Thread;/}  \/\/ namespace\nextern "C" int n3dsFifoThreadMode(void);\nnamespace {\n#define kProcessingMode (n3dsFifoThreadMode() ? ProcessingMode::Thread : ProcessingMode::Inline)/' \
++  sed -e 's/^constexpr auto kProcessingMode = ProcessingMode::Thread;/}  \/\/ namespace\nextern "C" int n3dsFifoThreadMode(void);\nextern "C" int g_n3dsFifoMode;\nnamespace {\n#define kProcessingMode ((g_n3dsFifoMode >= 0 ? g_n3dsFifoMode : n3dsFifoThreadMode()) ? ProcessingMode::Thread : ProcessingMode::Inline)/' \
+       -e 's/^constexpr uint32_t kAsyncBufferLimit = 64u << 20;/constexpr uint32_t kAsyncBufferLimit = 6u << 20;/' $A/gx/fifo.cpp > gen/fifo_3ds.cpp.new
+-  grep -q 'n3dsFifoThreadMode() ? ProcessingMode::Thread' gen/fifo_3ds.cpp.new && grep -q 'kAsyncBufferLimit = 6u << 20' gen/fifo_3ds.cpp.new || { echo "fifo_3ds.cpp generation failed"; exit 1; }
++  grep -q 'n3dsFifoThreadMode()) ? ProcessingMode::Thread' gen/fifo_3ds.cpp.new && grep -q 'kAsyncBufferLimit = 6u << 20' gen/fifo_3ds.cpp.new || { echo "fifo_3ds.cpp generation failed"; exit 1; }
+   # (Claude v96) the command buffer never grows past 1 MiB: past that (or when realloc fails) the game thread waits for the FIFO worker to
+   # finish the buffered commands and starts the buffer over (v95 died on a failed 1->2 MiB realloc with the heap nearly full)
+   python3 - gen/fifo_3ds.cpp.new <<'EOF2'
+diff -ruN a/n3ds/citro3d/source/uniforms.c b/n3ds/citro3d/source/uniforms.c
+--- a/n3ds/citro3d/source/uniforms.c	2026-12-24 22:22:27.823346764 +0000
++++ b/n3ds/citro3d/source/uniforms.c	2026-12-24 22:22:28.086992111 +0000
+@@ -143,7 +143,7 @@
+ 
+ // (Claude v119) recorded draws: n vertex-shader float uniform rows (ids ascending, rows as x,y,z,w) sent straight to the command buffer,
+ // consecutive ids in one write, and stored in C3D_FVUnif as if C3D_FVUnifSet + C3D_UpdateUniforms had sent them (clean, ever dirty).
+-void C3Dx_Uniforms(const u8* ids, const float (*rows)[4], int n)
++static void C3Dx_UniformsStaged(const u8* ids, const float (*rows)[4], int n)
+ {
+ 	int i = 0;
+ 	while (i < n)
+@@ -165,6 +165,48 @@
+ 	}
+ }
+ 
++// (Claude) the same words (GPUCMD_Add's: 64 rows at most per data command, a zero to pad it to an even count), offset, C3D_FVUnif and flags, each row
++// written once into the command buffer instead of through data[] and GPUCMD_Add. A buffer that might be short takes the old way.
++typedef u32 __attribute__((may_alias)) FloatBits;
++void C3Dx_Uniforms(const u8* ids, const float (*rows)[4], int n)
++{
++	if (n <= 0) return;
++	if (!gpuCmdBuf || gpuCmdBufOffset + (u32)n * 8 + 8 > gpuCmdBufSize) { C3Dx_UniformsStaged(ids, rows, n); return; }
++	u32* p = gpuCmdBuf + gpuCmdBufOffset;
++	int i = 0;
++	bool more = false;   // inside a run longer than 64 rows: no second config write
++	while (i < n)
++	{
++		int j = i + 1;
++		while (j < n && j - i < 64 && ids[j] == ids[j - 1] + 1) j++;
++		if (!more)
++		{
++			*p++ = 0x80000000u | ids[i];
++			*p++ = GPUCMD_HEADER(0, 0xF, GPUREG_VSH_FLOATUNIFORM_CONFIG);
++		}
++		more = j < n && ids[j] == ids[j - 1] + 1;
++		const FloatBits* s = (const FloatBits*)rows[i];
++		FloatBits* v = (FloatBits*)&C3D_FVUnif[GPU_VERTEX_SHADER][ids[i]];   // memory order w, z, y, x: also the GPU's
++		u32 w = s[3], z = s[2], y = s[1], x = s[0];
++		p[0] = w; p[1] = GPUCMD_HEADER(0, 0xF, GPUREG_VSH_FLOATUNIFORM_DATA) | (((u32)(j - i) * 4 - 1) << 20); p[2] = z; p[3] = y; p[4] = x;
++		v[0] = w; v[1] = z; v[2] = y; v[3] = x;
++		p += 5;
++		for (int k = i + 1; k < j; k++)
++		{
++			s += 4; v += 4;
++			w = s[3]; z = s[2]; y = s[1]; x = s[0];
++			p[0] = w; p[1] = z; p[2] = y; p[3] = x;
++			v[0] = w; v[1] = z; v[2] = y; v[3] = x;
++			p += 4;
++		}
++		*p++ = 0;
++		memset(&C3D_FVUnifDirty[GPU_VERTEX_SHADER][ids[i]], 0, (size_t)(j - i));
++		memset(&C3Di_FVUnifEverDirty[GPU_VERTEX_SHADER][ids[i]], 1, (size_t)(j - i));
++		i = j;
++	}
++	gpuCmdBufOffset = (u32)(p - gpuCmdBuf);
++}
++
+ // Command templates already emitted these rows. Keep exactly the same CPU
+ // shadow history as C3Dx_Uniforms, without emitting a second uniform upload.
+ void C3Dx_UniformsCommit(const u8* ids, const float (*rows)[4], int n)
+diff -ruN a/n3ds/gen/fifo_3ds.cpp b/n3ds/gen/fifo_3ds.cpp
+--- a/n3ds/gen/fifo_3ds.cpp	2026-12-24 22:22:27.823443385 +0000
++++ b/n3ds/gen/fifo_3ds.cpp	2026-12-24 22:22:28.092201385 +0000
+@@ -19,7 +19,8 @@
+ 
+ #ifdef __3DS__
+ extern "C" void n3dsFifoTouch(const char* what, void* ra);   // n3ds gpu_3ds.cpp (Claude v151 paint_thread)
+-#define N3DS_FIFO_TOUCH(w) n3dsFifoTouch(w, __builtin_return_address(0))
++extern "C" int g_n3dsPaintMade;   // 0 until the first paint on another thread: nothing to join, no call
++#define N3DS_FIFO_TOUCH(w) (g_n3dsPaintMade ? n3dsFifoTouch(w, __builtin_return_address(0)) : (void)0)
+ #else
+ #define N3DS_FIFO_TOUCH(w) ((void)0)
+ #endif
+@@ -43,8 +44,9 @@
+ constexpr Module Log{"aurora::gx::fifo"};
+ }  // namespace
+ extern "C" int n3dsFifoThreadMode(void);
++extern "C" int g_n3dsFifoMode;
+ namespace {
+-#define kProcessingMode (n3dsFifoThreadMode() ? ProcessingMode::Thread : ProcessingMode::Inline)
++#define kProcessingMode ((g_n3dsFifoMode >= 0 ? g_n3dsFifoMode : n3dsFifoThreadMode()) ? ProcessingMode::Thread : ProcessingMode::Inline)
+ constexpr uint32_t kDrawBatchSize = 1;
+ 
+ bool sFrameActive = false;
+diff -ruN a/n3ds/link/3dsx_order.ld b/n3ds/link/3dsx_order.ld
+--- a/n3ds/link/3dsx_order.ld	2026-12-24 22:22:27.823902000 +0000
++++ b/n3ds/link/3dsx_order.ld	2026-12-24 22:22:28.096985313 +0000
+@@ -32,6 +32,7 @@
+ 		/* (Claude v148u, CitroWaker) GNU ld default order: rarely run code, then the PGO-hot functions in one block, then the rest.
+ 		   The stock devkitARM script interleaves them per object (~0.5 MB of hot code scattered over 9.7 MB of text). */
+ 		/* functions of a game tick, in call order (gen by mkld.py) */
++		/* (Claude RC104) 216 more after their callers: hot by the profile but not in the list, they lay in the general hot block megabytes away */
+ 		*(.text.hot._ZN9n3ds_prof7enabledEv .text._ZN9n3ds_prof7enabledEv .text.unlikely._ZN9n3ds_prof7enabledEv)
+ 		*(.text.hot.__aeabi_uidivmod .text.__aeabi_uidivmod .text.unlikely.__aeabi_uidivmod)
+ 		*(.text.hot.memset .text.memset .text.unlikely.memset)
+@@ -95,6 +96,7 @@
+ 		*(.text.hot._ZN7cos_sdk2os18ShuttingDownLockedEv .text._ZN7cos_sdk2os18ShuttingDownLockedEv .text.unlikely._ZN7cos_sdk2os18ShuttingDownLockedEv)
+ 		*(.text.hot._Z13fopAc_ExecutePv .text._Z13fopAc_ExecutePv .text.unlikely._Z13fopAc_ExecutePv)
+ 		*(.text.hot.GXSetTevDirect .text.GXSetTevDirect .text.unlikely.GXSetTevDirect)
++		*(.text.hot._ZN10n3ds_typed6bpMissEj .text._ZN10n3ds_typed6bpMissEj .text.unlikely._ZN10n3ds_typed6bpMissEj)
+ 		*(.text.hot._ZNK9daPy_lk_c19checkRopeReadyAnimeEv .text._ZNK9daPy_lk_c19checkRopeReadyAnimeEv .text.unlikely._ZNK9daPy_lk_c19checkRopeReadyAnimeEv)
+ 		*(.text.hot._Z10fopAc_DrawPv .text._Z10fopAc_DrawPv .text.unlikely._Z10fopAc_DrawPv)
+ 		*(.text.hot._ZN14dEvt_control_c12moveApprovalEPv .text._ZN14dEvt_control_c12moveApprovalEPv .text.unlikely._ZN14dEvt_control_c12moveApprovalEPv)
+@@ -106,6 +108,7 @@
+ 		*(.text.hot._ZN7cos_sdk2os12WakeupLockedEP13OSThreadQueue .text._ZN7cos_sdk2os12WakeupLockedEP13OSThreadQueue .text.unlikely._ZN7cos_sdk2os12WakeupLockedEP13OSThreadQueue)
+ 		*(.text.hot._ZN11J3DUClipper4clipEPA4_Kf3Vecf .text._ZN11J3DUClipper4clipEPA4_Kf3Vecf .text.unlikely._ZN11J3DUClipper4clipEPA4_Kf3Vecf)
+ 		*(.text.hot.GXInsertDebugMarker .text.GXInsertDebugMarker .text.unlikely.GXInsertDebugMarker)
++		*(.text.hot._ZL13GXWriteStringPKc.llvm.* .text._ZL13GXWriteStringPKc.llvm.* .text.unlikely._ZL13GXWriteStringPKc.llvm.*)
+ 		*(.text.hot._Z20fpcSch_JudgeForPNamePvS_ .text._Z20fpcSch_JudgeForPNamePvS_ .text.unlikely._Z20fpcSch_JudgeForPNamePvS_)
+ 		*(.text.hot.OSRestoreInterrupts .text.OSRestoreInterrupts .text.unlikely.OSRestoreInterrupts)
+ 		*(.text.hot._ZN7cos_sdk2os4LockEv .text._ZN7cos_sdk2os4LockEv .text.unlikely._ZN7cos_sdk2os4LockEv)
+@@ -124,6 +127,7 @@
+ 		*(.text.hot._ZN3t2p8PoolOnceINS_13EventNodePoolELj768ELj1496EE4makeEv .text._ZN3t2p8PoolOnceINS_13EventNodePoolELj768ELj1496EE4makeEv .text.unlikely._ZN3t2p8PoolOnceINS_13EventNodePoolELj768ELj1496EE4makeEv)
+ 		*(.text.hot.memalign .text.memalign .text.unlikely.memalign)
+ 		*(.text.hot._ZN12JKRSolidHeap8do_allocEji .text._ZN12JKRSolidHeap8do_allocEji .text.unlikely._ZN12JKRSolidHeap8do_allocEji)
++		*(.text.hot._ZN12JKRSolidHeap13allocFromHeadEji .text._ZN12JKRSolidHeap13allocFromHeadEji .text.unlikely._ZN12JKRSolidHeap13allocFromHeadEji)
+ 		*(.text.hot.OSLockMutex .text.OSLockMutex .text.unlikely.OSLockMutex)
+ 		*(.text.hot._ZN7cos_sdk2os5GuardC1Ev .text._ZN7cos_sdk2os5GuardC1Ev .text.unlikely._ZN7cos_sdk2os5GuardC1Ev)
+ 		*(.text.hot._ZN7cos_sdk2os5GuardD2Ev .text._ZN7cos_sdk2os5GuardD2Ev .text.unlikely._ZN7cos_sdk2os5GuardD2Ev)
+@@ -132,6 +136,12 @@
+ 		*(.text.hot._Z13fpcLf_ExecuteP14leafdraw_class .text._Z13fpcLf_ExecuteP14leafdraw_class .text.unlikely._Z13fpcLf_ExecuteP14leafdraw_class)
+ 		*(.text.hot.n3dsPaintJoin.part.0 .text.n3dsPaintJoin.part.0 .text.unlikely.n3dsPaintJoin.part.0)
+ 		*(.text.hot._Z16select_attentionP10fopAc_ac_cPv .text._Z16select_attentionP10fopAc_ac_cPv .text.unlikely._Z16select_attentionP10fopAc_ac_cPv)
++		*(.text.hot._ZN12dAttention_c15SelectAttentionEP10fopAc_ac_c .text._ZN12dAttention_c15SelectAttentionEP10fopAc_ac_c .text.unlikely._ZN12dAttention_c15SelectAttentionEP10fopAc_ac_c)
++		*(.text.hot._ZN12dAttention_c8setLListEP10fopAc_ac_cffj .text._ZN12dAttention_c8setLListEP10fopAc_ac_cffj .text.unlikely._ZN12dAttention_c8setLListEP10fopAc_ac_cffj)
++		*(.text.hot._ZN12dAttention_c8setAListEP10fopAc_ac_cffj .text._ZN12dAttention_c8setAListEP10fopAc_ac_cffj .text.unlikely._ZN12dAttention_c8setAListEP10fopAc_ac_cffj)
++		*(.text.hot._ZN12dAttention_c10calcWeightEiP10fopAc_ac_cfssPj .text._ZN12dAttention_c10calcWeightEiP10fopAc_ac_cfssPj .text.unlikely._ZN12dAttention_c10calcWeightEiP10fopAc_ac_cfssPj)
++		*(.text.hot._Z19check_flontofplayerjss .text._Z19check_flontofplayerjss .text.unlikely._Z19check_flontofplayerjss)
++		*(.text.hot._Z13check_distaceP4cXyzsS0_ffff .text._Z13check_distaceP4cXyzsS0_ffff .text.unlikely._Z13check_distaceP4cXyzsS0_ffff)
+ 		*(.text.hot._ZN12_GLOBAL__N_110StepLockedERSt6vectorIsSaIsEE .text._ZN12_GLOBAL__N_110StepLockedERSt6vectorIsSaIsEE .text.unlikely._ZN12_GLOBAL__N_110StepLockedERSt6vectorIsSaIsEE)
+ 		*(.text.hot.__aeabi_memclr .text.__aeabi_memclr .text.unlikely.__aeabi_memclr)
+ 		*(.text.hot.__floatundidf .text.__floatundidf .text.unlikely.__floatundidf)
+@@ -146,6 +156,7 @@
+ 		*(.text.hot.__errno .text.__errno .text.unlikely.__errno)
+ 		*(.text.hot._ZN16N3dsPaletteBatch5flushEv .text._ZN16N3dsPaletteBatch5flushEv .text.unlikely._ZN16N3dsPaletteBatch5flushEv)
+ 		*(.text.hot.GXLoadPosMtxImm .text.GXLoadPosMtxImm .text.unlikely.GXLoadPosMtxImm)
++		*(.text.hot._ZN10n3ds_typed4wordEj .text._ZN10n3ds_typed4wordEj .text.unlikely._ZN10n3ds_typed4wordEj)
+ 		*(.text.hot.n3dsTypedApplyXf .text.n3dsTypedApplyXf .text.unlikely.n3dsTypedApplyXf)
+ 		*(.text.hot._ZN3t2p6GxFifo8handleXfEmPKhm .text._ZN3t2p6GxFifo8handleXfEmPKhm .text.unlikely._ZN3t2p6GxFifo8handleXfEmPKhm)
+ 		*(.text.hot.__wrap_GXBegin .text.__wrap_GXBegin .text.unlikely.__wrap_GXBegin)
+@@ -190,9 +201,12 @@
+ 		*(.text.hot._ZN3t2p6GxFifo16handleBpPreparedEmm .text._ZN3t2p6GxFifo16handleBpPreparedEmm .text.unlikely._ZN3t2p6GxFifo16handleBpPreparedEmm)
+ 		*(.text.hot.pc_aspect .text.pc_aspect .text.unlikely.pc_aspect)
+ 		*(.text.hot._ZN4cBgS11GroundCrossEP11cBgS_GndChk .text._ZN4cBgS11GroundCrossEP11cBgS_GndChk .text.unlikely._ZN4cBgS11GroundCrossEP11cBgS_GndChk)
++		*(.text.hot._ZNK8cBgS_Chk15ChkSameActorPidEj .text._ZNK8cBgS_Chk15ChkSameActorPidEj .text.unlikely._ZNK8cBgS_Chk15ChkSameActorPidEj)
++		*(.text.hot.n3dsBgCensusFrame .text.n3dsBgCensusFrame .text.unlikely.n3dsBgCensusFrame)
+ 		*(.text.hot._ZN9n3ds_prof13detailEnabledEv .text._ZN9n3ds_prof13detailEnabledEv .text.unlikely._ZN9n3ds_prof13detailEnabledEv)
+ 		*(.text.hot._ZNK4cBgW12GetPolyInfIdEi .text._ZNK4cBgW12GetPolyInfIdEi .text.unlikely._ZNK4cBgW12GetPolyInfIdEi)
+ 		*(.text.hot._Z13daSea_ChkAreaff .text._Z13daSea_ChkAreaff .text.unlikely._Z13daSea_ChkAreaff)
++		*(.text.hot._ZN25daSea_WaterHeightInfo_Mng9GetHeightEff .text._ZN25daSea_WaterHeightInfo_Mng9GetHeightEff .text.unlikely._ZN25daSea_WaterHeightInfo_Mng9GetHeightEff)
+ 		*(.text.hot.C_VECAdd .text.C_VECAdd .text.unlikely.C_VECAdd)
+ 		*(.text.hot.cosf .text.cosf .text.unlikely.cosf)
+ 		*(.text.hot._ZN4cBgW14LineCheckGrpRpEP11cBgS_LinChkii .text._ZN4cBgW14LineCheckGrpRpEP11cBgS_LinChkii .text.unlikely._ZN4cBgW14LineCheckGrpRpEP11cBgS_LinChkii)
+@@ -251,6 +265,10 @@
+ 		*(.text.hot._ZN8J3DJoint6calcInEv .text._ZN8J3DJoint6calcInEv .text.unlikely._ZN8J3DJoint6calcInEv)
+ 		*(.text.hot._ZN8J3DJoint7entryInEv .text._ZN8J3DJoint7entryInEv .text.unlikely._ZN8J3DJoint7entryInEv)
+ 		*(.text.hot._ZNK18J3DAnmTransformKey13calcTransformEftP16J3DTransformInfo .text._ZNK18J3DAnmTransformKey13calcTransformEftP16J3DTransformInfo .text.unlikely._ZNK18J3DAnmTransformKey13calcTransformEftP16J3DTransformInfo)
++		*(.text.hot._Z28J3DGetKeyFrameInterpolationSfP18J3DAnmKeyTableBaseP2BEIsE .text._Z28J3DGetKeyFrameInterpolationSfP18J3DAnmKeyTableBaseP2BEIsE .text.unlikely._Z28J3DGetKeyFrameInterpolationSfP18J3DAnmKeyTableBaseP2BEIsE)
++		*(.text.hot._ZN12_GLOBAL__N_110n3dsKeySegI* .text._ZN12_GLOBAL__N_110n3dsKeySegI* .text.unlikely._ZN12_GLOBAL__N_110n3dsKeySegI*)
++		*(.text.hot._ZN12_GLOBAL__N_111n3dsKeyFullI* .text._ZN12_GLOBAL__N_111n3dsKeyFullI* .text.unlikely._ZN12_GLOBAL__N_111n3dsKeyFullI*)
++		*(.text.hot._ZN12_GLOBAL__N_110n3dsKeySegILi4E2BEIsEEEifPKT0_i .text._ZN12_GLOBAL__N_110n3dsKeySegILi4E2BEIsEEEifPKT0_i .text.unlikely._ZN12_GLOBAL__N_110n3dsKeySegILi4E2BEIsEEEifPKT0_i)
+ 		*(.text.hot._ZN6aurora2gx4fifo12_GLOBAL__N_110process_toEySt12memory_order .text._ZN6aurora2gx4fifo12_GLOBAL__N_110process_toEySt12memory_order .text.unlikely._ZN6aurora2gx4fifo12_GLOBAL__N_110process_toEySt12memory_order)
+ 		*(.text.hot._ZNK6aurora6Module5fatalIJRyS2_S2_yEEEvN3fmt3v127fstringIJDpT_EE1tEDpOS6_ .text._ZNK6aurora6Module5fatalIJRyS2_S2_yEEEvN3fmt3v127fstringIJDpT_EE1tEDpOS6_ .text.unlikely._ZNK6aurora6Module5fatalIJRyS2_S2_yEEEvN3fmt3v127fstringIJDpT_EE1tEDpOS6_)
+ 		*(.text.hot._ZNK6aurora6Module6reportIJRyS2_S2_yEEEv14AuroraLogLevelN3fmt3v127fstringIJDpT_EE1tEDpOS7_ .text._ZNK6aurora6Module6reportIJRyS2_S2_yEEEv14AuroraLogLevelN3fmt3v127fstringIJDpT_EE1tEDpOS7_ .text.unlikely._ZNK6aurora6Module6reportIJRyS2_S2_yEEEv14AuroraLogLevelN3fmt3v127fstringIJDpT_EE1tEDpOS7_)
+@@ -277,6 +295,8 @@
+ 		*(.text.hot._ZNK18J3DAnmTransformKey12getTransformEtP16J3DTransformInfo .text._ZNK18J3DAnmTransformKey12getTransformEtP16J3DTransformInfo .text.unlikely._ZNK18J3DAnmTransformKey12getTransformEtP16J3DTransformInfo)
+ 		*(.text.hot._Z27J3DGetKeyFrameInterpolationI2BEIfEEffP18J3DAnmKeyTableBasePT_ .text._Z27J3DGetKeyFrameInterpolationI2BEIfEEffP18J3DAnmKeyTableBasePT_ .text.unlikely._Z27J3DGetKeyFrameInterpolationI2BEIfEEffP18J3DAnmKeyTableBasePT_)
+ 		*(.text.hot._ZN8J3DModel4calcEv .text._ZN8J3DModel4calcEv .text.unlikely._ZN8J3DModel4calcEv)
++		*(.text.hot._ZN8J3DModel10calcAnmMtxEv .text._ZN8J3DModel10calcAnmMtxEv .text.unlikely._ZN8J3DModel10calcAnmMtxEv)
++		*(.text.hot._Z15n3dsLazyEnvModev .text._Z15n3dsLazyEnvModev .text.unlikely._Z15n3dsLazyEnvModev)
+ 		*(.text.hot.n3dsFarAnim .text.n3dsFarAnim .text.unlikely.n3dsFarAnim)
+ 		*(.text.hot._ZN18J3DTevBlockPatched14setTevStageNumEh .text._ZN18J3DTevBlockPatched14setTevStageNumEh .text.unlikely._ZN18J3DTevBlockPatched14setTevStageNumEh)
+ 		*(.text.hot._ZL12nodeCallBackP7J3DNodei .text._ZL12nodeCallBackP7J3DNodei .text.unlikely._ZL12nodeCallBackP7J3DNodei)
+@@ -289,6 +309,7 @@
+ 		*(.text.hot._ZN18J3DTevBlockPatched12getTevKColorEj .text._ZN18J3DTevBlockPatched12getTevKColorEj .text.unlikely._ZN18J3DTevBlockPatched12getTevKColorEj)
+ 		*(.text.hot._ZNK21J3DShapeMtxConcatView4loadEv .text._ZNK21J3DShapeMtxConcatView4loadEv .text.unlikely._ZNK21J3DShapeMtxConcatView4loadEv)
+ 		*(.text.hot.GXSetArray .text.GXSetArray .text.unlikely.GXSetArray)
++		*(.text.hot._ZN10n3ds_typed6cpMissEjj .text._ZN10n3ds_typed6cpMissEjj .text.unlikely._ZN10n3ds_typed6cpMissEjj)
+ 		*(.text.hot.n3dsLagArrayCaller .text.n3dsLagArrayCaller .text.unlikely.n3dsLagArrayCaller)
+ 		*(.text.hot._ZN14J3DPEBlockFull7diffFogEv .text._ZN14J3DPEBlockFull7diffFogEv .text.unlikely._ZN14J3DPEBlockFull7diffFogEv)
+ 		*(.text.hot._ZN20J3DColorBlockLightOn12getColorChanEj .text._ZN20J3DColorBlockLightOn12getColorChanEj .text.unlikely._ZN20J3DColorBlockLightOn12getColorChanEj)
+@@ -296,6 +317,8 @@
+ 		*(.text.hot.GDFlushCurrToMem .text.GDFlushCurrToMem .text.unlikely.GDFlushCurrToMem)
+ 		*(.text.hot.DCFlushRange .text.DCFlushRange .text.unlikely.DCFlushRange)
+ 		*(.text.hot._ZN12J3DMatPacket4drawEv .text._ZN12J3DMatPacket4drawEv .text.unlikely._ZN12J3DMatPacket4drawEv)
++		*(.text.hot._ZNK14J3DShapePacket11prepareDrawEv .text._ZNK14J3DShapePacket11prepareDrawEv .text.unlikely._ZNK14J3DShapePacket11prepareDrawEv)
++		*(.text.hot._ZNK15J3DVertexBuffer8setArrayEv .text._ZNK15J3DVertexBuffer8setArrayEv .text.unlikely._ZNK15J3DVertexBuffer8setArrayEv)
+ 		*(.text.hot.n3dsShadowForgetXf .text.n3dsShadowForgetXf .text.unlikely.n3dsShadowForgetXf)
+ 		*(.text.hot._ZNK21J3DShapeMtxConcatView7getTypeEv .text._ZNK21J3DShapeMtxConcatView7getTypeEv .text.unlikely._ZNK21J3DShapeMtxConcatView7getTypeEv)
+ 		*(.text.hot._ZNK8J3DShape18loadPreDrawSettingEv .text._ZNK8J3DShape18loadPreDrawSettingEv .text.unlikely._ZNK8J3DShape18loadPreDrawSettingEv)
+@@ -308,6 +331,11 @@
+ 		*(.text.hot._ZN21J3DTexGenBlockPatched4diffEj .text._ZN21J3DTexGenBlockPatched4diffEj .text.unlikely._ZN21J3DTexGenBlockPatched4diffEj)
+ 		*(.text.hot._ZN14J3DPEBlockFull4diffEj .text._ZN14J3DPEBlockFull4diffEj .text.unlikely._ZN14J3DPEBlockFull4diffEj)
+ 		*(.text.hot._ZL24daPy_jointBeforeCallbackjtP16J3DTransformInfoP10Quaternion .text._ZL24daPy_jointBeforeCallbackjtP16J3DTransformInfoP10Quaternion .text.unlikely._ZL24daPy_jointBeforeCallbackjtP16J3DTransformInfoP10Quaternion)
++		*(.text.hot._ZN9daPy_lk_c13jointBeforeCBEiP16J3DTransformInfoP10Quaternion .text._ZN9daPy_lk_c13jointBeforeCBEiP16J3DTransformInfoP10Quaternion .text.unlikely._ZN9daPy_lk_c13jointBeforeCBEiP16J3DTransformInfoP10Quaternion)
++		*(.text.hot._Z11JMAQuatLerpP10QuaternionS0_fS0_ .text._Z11JMAQuatLerpP10QuaternionS0_fS0_ .text.unlikely._Z11JMAQuatLerpP10QuaternionS0_fS0_)
++		*(.text.hot._Z17mDoMtx_QuatConcatPK10QuaternionS1_PS_ .text._Z17mDoMtx_QuatConcatPK10QuaternionS1_PS_ .text.unlikely._Z17mDoMtx_QuatConcatPK10QuaternionS1_PS_)
++		*(.text.hot._ZN5csXyzC1Esss .text._ZN5csXyzC1Esss .text.unlikely._ZN5csXyzC1Esss)
++		*(.text.hot._Z14JMAEulerToQuatsssP10Quaternion .text._Z14JMAEulerToQuatsssP10Quaternion .text.unlikely._Z14JMAEulerToQuatsssP10Quaternion)
+ 		*(.text.hot._ZSt21__atomic_wait_addressIyRZSt23__atomic_wait_address_vIyZNKSt13__atomic_baseIyE4waitEySt12memory_orderEUlvE_EvPKT_S5_T0_EUlRKyE_S4_EvS7_OS8_OT1_b .text._ZSt21__atomic_wait_addressIyRZSt23__atomic_wait_address_vIyZNKSt13__atomic_baseIyE4waitEySt12memory_orderEUlvE_EvPKT_S5_T0_EUlRKyE_S4_EvS7_OS8_OT1_b .text.unlikely._ZSt21__atomic_wait_addressIyRZSt23__atomic_wait_address_vIyZNKSt13__atomic_baseIyE4waitEySt12memory_orderEUlvE_EvPKT_S5_T0_EUlRKyE_S4_EvS7_OS8_OT1_b)
+ 		*(.text.hot.memcmp .text.memcmp .text.unlikely.memcmp)
+ 		*(.text.hot._ZN3fmt3v1212report_errorEPKc .text._ZN3fmt3v1212report_errorEPKc .text.unlikely._ZN3fmt3v1212report_errorEPKc)
+@@ -320,6 +348,11 @@
+ 		*(.text.hot._Z19J3DGDSetTexCoordGen12GXTexGenType11GXTexGenSrc .text._Z19J3DGDSetTexCoordGen12GXTexGenType11GXTexGenSrc .text.unlikely._Z19J3DGDSetTexCoordGen12GXTexGenType11GXTexGenSrc)
+ 		*(.text.hot._ZN18J3DTevBlockPatched12setTevKColorEjPK10J3DGXColor .text._ZN18J3DTevBlockPatched12setTevKColorEjPK10J3DGXColor .text.unlikely._ZN18J3DTevBlockPatched12setTevKColorEjPK10J3DGXColor)
+ 		*(.text.hot._ZNK8J3DShape8drawFastEv .text._ZNK8J3DShape8drawFastEv .text.unlikely._ZNK8J3DShape8drawFastEv)
++		*(.text.hot._ZN15n3ds_j3d_direct9drawGroupI8J3DShapeEEvPKT_tj .text._ZN15n3ds_j3d_direct9drawGroupI8J3DShapeEEvPKT_tj .text.unlikely._ZN15n3ds_j3d_direct9drawGroupI8J3DShapeEEvPKT_tj)
++		*(.text.hot._ZNK8J3DShape23setArrayAndBindPipelineEv .text._ZNK8J3DShape23setArrayAndBindPipelineEv .text.unlikely._ZNK8J3DShape23setArrayAndBindPipelineEv)
++		*(.text.hot._ZNK8J3DShape12loadVtxArrayEv .text._ZNK8J3DShape12loadVtxArrayEv .text.unlikely._ZNK8J3DShape12loadVtxArrayEv)
++		*(.text.hot._ZNK13J3DVertexData15getVtxArraySizeEPKv .text._ZNK13J3DVertexData15getVtxArraySizeEPKv .text.unlikely._ZNK13J3DVertexData15getVtxArraySizeEPKv)
++		*(.text.hot._ZL19J3DLoadArrayBasePtr6GXAttrPvj .text._ZL19J3DLoadArrayBasePtr6GXAttrPvj .text.unlikely._ZL19J3DLoadArrayBasePtr6GXAttrPvj)
+ 		*(.text.hot._ZN13J3DDrawBuffer12entryNonSortEP12J3DMatPacket .text._ZN13J3DDrawBuffer12entryNonSortEP12J3DMatPacket .text.unlikely._ZN13J3DDrawBuffer12entryNonSortEP12J3DMatPacket)
+ 		*(.text.hot._ZN14J3DPEBlockFull6getFogEv .text._ZN14J3DPEBlockFull6getFogEv .text.unlikely._ZN14J3DPEBlockFull6getFogEv)
+ 		*(.text.hot._ZN8J3DModel8viewCalcEv .text._ZN8J3DModel8viewCalcEv .text.unlikely._ZN8J3DModel8viewCalcEv)
+@@ -358,6 +391,7 @@
+ 		*(.text.hot._ZN12dCcD_GObjInf8ClrTgHitEv .text._ZN12dCcD_GObjInf8ClrTgHitEv .text.unlikely._ZN12dCcD_GObjInf8ClrTgHitEv)
+ 		*(.text.hot.GXClearVtxDesc .text.GXClearVtxDesc .text.unlikely.GXClearVtxDesc)
+ 		*(.text.hot._ZL12daLodbg_DrawP9daLodbg_c .text._ZL12daLodbg_DrawP9daLodbg_c .text.unlikely._ZL12daLodbg_DrawP9daLodbg_c)
++		*(.text.hot._ZN9daLodbg_c4drawEv .text._ZN9daLodbg_c4drawEv .text.unlikely._ZN9daLodbg_c4drawEv)
+ 		*(.text.hot._ZN4dBgW14SplGrpChkGrpRpEP14dBgS_SplGrpChkii .text._ZN4dBgW14SplGrpChkGrpRpEP14dBgS_SplGrpChkii .text.unlikely._ZN4dBgW14SplGrpChkGrpRpEP14dBgS_SplGrpChkii)
+ 		*(.text.hot._Z17cM3d_Cross_AabCylPK8cM3dGAabPK8cM3dGCyl .text._Z17cM3d_Cross_AabCylPK8cM3dGAabPK8cM3dGCyl .text.unlikely._Z17cM3d_Cross_AabCylPK8cM3dGAabPK8cM3dGCyl)
+ 		*(.text.hot.C_MTXIdentity .text.C_MTXIdentity .text.unlikely.C_MTXIdentity)
+@@ -371,9 +405,12 @@
+ 		*(.text.hot._ZN9MyPicture12drawFullSet2Effff10J2DBinding9J2DMirrorbPA3_A4_f .text._ZN9MyPicture12drawFullSet2Effff10J2DBinding9J2DMirrorbPA3_A4_f .text.unlikely._ZN9MyPicture12drawFullSet2Effff10J2DBinding9J2DMirrorbPA3_A4_f)
+ 		*(.text.hot._ZN10J2DPicture11drawFullSetEffff10J2DBinding9J2DMirrorbPA3_A4_f .text._ZN10J2DPicture11drawFullSetEffff10J2DBinding9J2DMirrorbPA3_A4_f .text.unlikely._ZN10J2DPicture11drawFullSetEffff10J2DBinding9J2DMirrorbPA3_A4_f)
+ 		*(.text.hot._ZN18dScnKy_env_light_c16settingTevStructEiP4cXyzP12dKy_tevstr_c .text._ZN18dScnKy_env_light_c16settingTevStructEiP4cXyzP12dKy_tevstr_c .text.unlikely._ZN18dScnKy_env_light_c16settingTevStructEiP4cXyzP12dKy_tevstr_c)
++		*(.text.hot._ZN18dScnKy_env_light_c31settingTevStruct_plightcol_plusEP4cXyzP12dKy_tevstr_c10GXColorS10S4_h .text._ZN18dScnKy_env_light_c31settingTevStruct_plightcol_plusEP4cXyzP12dKy_tevstr_c10GXColorS10S4_h .text.unlikely._ZN18dScnKy_env_light_c31settingTevStruct_plightcol_plusEP4cXyzP12dKy_tevstr_c10GXColorS10S4_h)
++		*(.text.hot._ZN18dScnKy_env_light_c32settingTevStruct_eflightcol_plusEP4cXyzP12dKy_tevstr_c .text._ZN18dScnKy_env_light_c32settingTevStruct_eflightcol_plusEP4cXyzP12dKy_tevstr_c .text.unlikely._ZN18dScnKy_env_light_c32settingTevStruct_eflightcol_plusEP4cXyzP12dKy_tevstr_c)
+ 		*(.text.hot._Z22kankyo_color_ratio_sethhfhhfsf .text._Z22kankyo_color_ratio_sethhfhhfsf .text.unlikely._Z22kankyo_color_ratio_sethhfhhfsf)
+ 		*(.text.hot._ZTv0_n12_N15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf .text._ZTv0_n12_N15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf .text.unlikely._ZTv0_n12_N15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf)
+ 		*(.text.hot._ZN18dScnKy_env_light_c20setLightTevColorTypeEP8J3DModelP12dKy_tevstr_c .text._ZN18dScnKy_env_light_c20setLightTevColorTypeEP8J3DModelP12dKy_tevstr_c .text.unlikely._ZN18dScnKy_env_light_c20setLightTevColorTypeEP8J3DModelP12dKy_tevstr_c)
++		*(.text.hot._Z24setLightTevColorType_subP11J3DMaterialP12dKy_tevstr_c .text._Z24setLightTevColorType_subP11J3DMaterialP12dKy_tevstr_c .text.unlikely._Z24setLightTevColorType_subP11J3DMaterialP12dKy_tevstr_c)
+ 		*(.text.hot.pc_gpu_group .text.pc_gpu_group .text.unlikely.pc_gpu_group)
+ 		*(.text.hot.n3dsGpuGroup .text.n3dsGpuGroup .text.unlikely.n3dsGpuGroup)
+ 		*(.text.hot.n3dsShapePageMark .text.n3dsShapePageMark .text.unlikely.n3dsShapePageMark)
+@@ -384,6 +421,7 @@
+ 		*(.text.hot._Z24J3DGetTranslateRotateMtxRK16J3DTransformInfoPA4_f .text._Z24J3DGetTranslateRotateMtxRK16J3DTransformInfoPA4_f .text.unlikely._Z24J3DGetTranslateRotateMtxRK16J3DTransformInfoPA4_f)
+ 		*(.text.hot._Z22J3DGDSetGenMode_3Paramhhh .text._Z22J3DGDSetGenMode_3Paramhhh .text.unlikely._Z22J3DGDSetGenMode_3Paramhhh)
+ 		*(.text.hot._ZN4cBgW13ShdwDrawGrpRpEP13cBgS_ShdwDrawi .text._ZN4cBgW13ShdwDrawGrpRpEP13cBgS_ShdwDrawi .text.unlikely._ZN4cBgW13ShdwDrawGrpRpEP13cBgS_ShdwDrawi)
++		*(.text.hot._Z17cM3d_Cross_AabAabPK8cM3dGAabS1_ .text._Z17cM3d_Cross_AabAabPK8cM3dGAabS1_ .text.unlikely._Z17cM3d_Cross_AabAabPK8cM3dGAabS1_)
+ 		*(.text.hot._ZN4cBgW10ShdwDrawRpEP13cBgS_ShdwDrawi .text._ZN4cBgW10ShdwDrawRpEP13cBgS_ShdwDrawi .text.unlikely._ZN4cBgW10ShdwDrawRpEP13cBgS_ShdwDrawi)
+ 		*(.text.hot._ZN9dCcD_Stts5ClrTgEv .text._ZN9dCcD_Stts5ClrTgEv .text.unlikely._ZN9dCcD_Stts5ClrTgEv)
+ 		*(.text.hot._ZN12dCcD_GObjInf8ClrCoHitEv .text._ZN12dCcD_GObjInf8ClrCoHitEv .text.unlikely._ZN12dCcD_GObjInf8ClrCoHitEv)
+@@ -400,6 +438,7 @@
+ 		*(.text.hot._ZTv0_n16_N15J3DMtxCalcBasic13recursiveCalcEP7J3DNode .text._ZTv0_n16_N15J3DMtxCalcBasic13recursiveCalcEP7J3DNode .text.unlikely._ZTv0_n16_N15J3DMtxCalcBasic13recursiveCalcEP7J3DNode)
+ 		*(.text.hot._ZNK21J3DTexGenBlockPatched12getTexGenNumEv .text._ZNK21J3DTexGenBlockPatched12getTexGenNumEv .text.unlikely._ZNK21J3DTexGenBlockPatched12getTexGenNumEv)
+ 		*(.text.hot._ZL23daPy_jointAfterCallbackjtP16J3DTransformInfoP10Quaternion .text._ZL23daPy_jointAfterCallbackjtP16J3DTransformInfoP10Quaternion .text.unlikely._ZL23daPy_jointAfterCallbackjtP16J3DTransformInfoP10Quaternion)
++		*(.text.hot._ZN9daPy_lk_c12jointAfterCBEiP16J3DTransformInfoP10Quaternion .text._ZN9daPy_lk_c12jointAfterCBEiP16J3DTransformInfoP10Quaternion .text.unlikely._ZN9daPy_lk_c12jointAfterCBEiP16J3DTransformInfoP10Quaternion)
+ 		*(.text.hot._ZNK19J3DAnmTextureSRTKey13calcTransformEftP17J3DTextureSRTInfo .text._ZNK19J3DAnmTextureSRTKey13calcTransformEftP17J3DTextureSRTInfo .text.unlikely._ZNK19J3DAnmTextureSRTKey13calcTransformEftP17J3DTextureSRTInfo)
+ 		*(.text.hot._ZN15J3DMtxCalcBasic13calcTransformEtRK16J3DTransformInfo .text._ZN15J3DMtxCalcBasic13calcTransformEtRK16J3DTransformInfo .text.unlikely._ZN15J3DMtxCalcBasic13calcTransformEtRK16J3DTransformInfo)
+ 		*(.text.hot._ZN18J3DTevBlockPatched9diffTexNoEv .text._ZN18J3DTevBlockPatched9diffTexNoEv .text.unlikely._ZN18J3DTevBlockPatched9diffTexNoEv)
+@@ -423,12 +462,18 @@
+ 		*(.text.hot._ZN4dBgW13ChkGrpThroughEiP15cBgS_GrpPassChki .text._ZN4dBgW13ChkGrpThroughEiP15cBgS_GrpPassChki .text.unlikely._ZN4dBgW13ChkGrpThroughEiP15cBgS_GrpPassChki)
+ 		*(.text.hot._ZN4cBgW16GroundCrossGrpRpEP11cBgS_GndChkii .text._ZN4cBgW16GroundCrossGrpRpEP11cBgS_GndChkii .text.unlikely._ZN4cBgW16GroundCrossGrpRpEP11cBgS_GndChkii)
+ 		*(.text.hot._ZN4cBgW13GroundCrossRpEP11cBgS_GndChki .text._ZN4cBgW13GroundCrossRpEP11cBgS_GndChki .text.unlikely._ZN4cBgW13GroundCrossRpEP11cBgS_GndChki)
++		*(.text.hot._ZN4cBgW17RwgGroundCheckGndEtP11cBgS_GndChk .text._ZN4cBgW17RwgGroundCheckGndEtP11cBgS_GndChk .text.unlikely._ZN4cBgW17RwgGroundCheckGndEtP11cBgS_GndChk)
++		*(.text.hot._ZN4cBgW18RwgGroundCheckWallEtP11cBgS_GndChk .text._ZN4cBgW18RwgGroundCheckWallEtP11cBgS_GndChk .text.unlikely._ZN4cBgW18RwgGroundCheckWallEtP11cBgS_GndChk)
++		*(.text.hot._ZN4cBgW20RwgGroundCheckCommonEftP11cBgS_GndChk .text._ZN4cBgW20RwgGroundCheckCommonEftP11cBgS_GndChk .text.unlikely._ZN4cBgW20RwgGroundCheckCommonEftP11cBgS_GndChk)
++		*(.text.hot._Z21cM3d_CrossY_Tri_FrontRK3VecS1_S1_PS0_ .text._Z21cM3d_CrossY_Tri_FrontRK3VecS1_S1_PS0_ .text.unlikely._Z21cM3d_CrossY_Tri_FrontRK3VecS1_S1_PS0_)
+ 		*(.text.hot._ZN12dCcD_GObjInf10GetGObjInfEv .text._ZN12dCcD_GObjInf10GetGObjInfEv .text.unlikely._ZN12dCcD_GObjInf10GetGObjInfEv)
+ 		*(.text.hot._ZN12cCcD_SphAttr10CalcAabBoxEv .text._ZN12cCcD_SphAttr10CalcAabBoxEv .text.unlikely._ZN12cCcD_SphAttr10CalcAabBoxEv)
+ 		*(.text.hot._ZN13cBgS_PolyInfo12SetPolyIndexEi .text._ZN13cBgS_PolyInfo12SetPolyIndexEi .text.unlikely._ZN13cBgS_PolyInfo12SetPolyIndexEi)
+ 		*(.text.hot._ZN4dBgW18ChkShdwDrawThroughEiP16cBgS_PolyPassChk .text._ZN4dBgW18ChkShdwDrawThroughEiP16cBgS_PolyPassChk .text.unlikely._ZN4dBgW18ChkShdwDrawThroughEiP16cBgS_PolyPassChk)
++		*(.text.hot._ZNK4cBgW11GetPolyInf0Ei .text._ZNK4cBgW11GetPolyInf0Ei .text.unlikely._ZNK4cBgW11GetPolyInf0Ei)
+ 		*(.text.hot._ZN4cCcS3SetEP8cCcD_Obj .text._ZN4cCcS3SetEP8cCcD_Obj .text.unlikely._ZN4cCcS3SetEP8cCcD_Obj)
+ 		*(.text.hot._Z15psdRealCallBackP13cBgS_ShdwDrawP10cBgD_Vtx_tiiiP8cM3dGPla .text._Z15psdRealCallBackP13cBgS_ShdwDrawP10cBgD_Vtx_tiiiP8cM3dGPla .text.unlikely._Z15psdRealCallBackP13cBgS_ShdwDrawP10cBgD_Vtx_tiiiP8cM3dGPla)
++		*(.text.hot._ZN18dDlst_shadowPoly_c3setEP10cBgD_Vtx_ttttP8cM3dGPla .text._ZN18dDlst_shadowPoly_c3setEP10cBgD_Vtx_ttttP8cM3dGPla .text.unlikely._ZN18dDlst_shadowPoly_c3setEP10cBgD_Vtx_ttttP8cM3dGPla)
+ 		*(.text.hot.C_VECDotProduct .text.C_VECDotProduct .text.unlikely.C_VECDotProduct)
+ 		*(.text.hot._ZN8cM3dGCyl4SetCERK4cXyz .text._ZN8cM3dGCyl4SetCERK4cXyz .text.unlikely._ZN8cM3dGCyl4SetCERK4cXyz)
+ 		*(.text.hot.GXSetVtxAttrFmt .text.GXSetVtxAttrFmt .text.unlikely.GXSetVtxAttrFmt)
+@@ -475,6 +520,7 @@
+ 		*(.text.hot._ZN7J2DPane6searchEj .text._ZN7J2DPane6searchEj .text.unlikely._ZN7J2DPane6searchEj)
+ 		*(.text.hot.GXSetNumIndStages .text.GXSetNumIndStages .text.unlikely.GXSetNumIndStages)
+ 		*(.text.hot.GXSetChanCtrl .text.GXSetChanCtrl .text.unlikely.GXSetChanCtrl)
++		*(.text.hot._ZN10n3ds_typed6xfMissEjj .text._ZN10n3ds_typed6xfMissEjj .text.unlikely._ZN10n3ds_typed6xfMissEjj)
+ 		*(.text.hot._ZN3t2p6GxFifo9changeRegERmmm .text._ZN3t2p6GxFifo9changeRegERmmm .text.unlikely._ZN3t2p6GxFifo9changeRegERmmm)
+ 		*(.text.hot.GXSetZCompLoc .text.GXSetZCompLoc .text.unlikely.GXSetZCompLoc)
+ 		*(.text.hot.GXSetFog .text.GXSetFog .text.unlikely.GXSetFog)
+@@ -550,6 +596,7 @@
+ 		*(.text.hot.n3dsActorMinPx .text.n3dsActorMinPx .text.unlikely.n3dsActorMinPx)
+ 		*(.text.hot.n3dsDrawDistance .text.n3dsDrawDistance .text.unlikely.n3dsDrawDistance)
+ 		*(.text.hot._ZN6dMap_c21drawActorPointMiniMapEP10fopAc_ac_c .text._ZN6dMap_c21drawActorPointMiniMapEP10fopAc_ac_c .text.unlikely._ZN6dMap_c21drawActorPointMiniMapEP10fopAc_ac_c)
++		*(.text.hot._ZN6dMap_c23getTypeAgbGcFromTypeAcsEhPhS0_ .text._ZN6dMap_c23getTypeAgbGcFromTypeAcsEhPhS0_ .text.unlikely._ZN6dMap_c23getTypeAgbGcFromTypeAcsEhPhS0_)
+ 		*(.text.hot._ZN6dMap_c15setCollectPointEhhfffashhhh .text._ZN6dMap_c15setCollectPointEhhfffashhhh .text.unlikely._ZN6dMap_c15setCollectPointEhhfffashhhh)
+ 		*(.text.hot._Z13fpcEx_HandlerPFiPvS_E .text._Z13fpcEx_HandlerPFiPvS_E .text.unlikely._Z13fpcEx_HandlerPFiPvS_E)
+ 		*(.text.hot._Z13fpcLnIt_QueuePFiPvS_E .text._Z13fpcLnIt_QueuePFiPvS_E .text.unlikely._Z13fpcLnIt_QueuePFiPvS_E)
+@@ -703,7 +750,10 @@
+ 		*(.text.hot._Z11cNdIt_JudgeP10node_classPFPvS0_S1_ES1_ .text._Z11cNdIt_JudgeP10node_classPFPvS0_S1_ES1_ .text.unlikely._Z11cNdIt_JudgeP10node_classPFPvS0_S1_ES1_)
+ 		*(.text.hot._ZL13n3dsHeapTrackPKvi.constprop.1 .text._ZL13n3dsHeapTrackPKvi.constprop.1 .text.unlikely._ZL13n3dsHeapTrackPKvi.constprop.1)
+ 		*(.text.hot._ZN10JKRExpHeap8do_allocEji .text._ZN10JKRExpHeap8do_allocEji .text.unlikely._ZN10JKRExpHeap8do_allocEji)
++		*(.text.hot._ZN10JKRExpHeap13allocFromTailEj .text._ZN10JKRExpHeap13allocFromTailEj .text.unlikely._ZN10JKRExpHeap13allocFromTailEj)
+ 		*(.text.hot._ZL17daBFlower_ExecutePv .text._ZL17daBFlower_ExecutePv .text.unlikely._ZL17daBFlower_ExecutePv)
++		*(.text.hot._ZN11daBFlower_c8_executeEv .text._ZN11daBFlower_c8_executeEv .text.unlikely._ZN11daBFlower_c8_executeEv)
++		*(.text.hot._ZN11daBFlower_c12setCollisionEv .text._ZN11daBFlower_c12setCollisionEv .text.unlikely._ZN11daBFlower_c12setCollisionEv)
+ 		*(.text.hot._ZN7cos_sdk2os11SleepLockedEP13OSThreadQueueb .text._ZN7cos_sdk2os11SleepLockedEP13OSThreadQueueb .text.unlikely._ZN7cos_sdk2os11SleepLockedEP13OSThreadQueueb)
+ 		*(.text.hot._ZN8daStone212_GLOBAL__N_112Mthd_ExecuteEPv .text._ZN8daStone212_GLOBAL__N_112Mthd_ExecuteEPv .text.unlikely._ZN8daStone212_GLOBAL__N_112Mthd_ExecuteEPv)
+ 		*(.text.hot._ZN16dBgS_MoveBgActor13MoveBGExecuteEv .text._ZN16dBgS_MoveBgActor13MoveBGExecuteEv .text.unlikely._ZN16dBgS_MoveBgActor13MoveBGExecuteEv)
+@@ -737,6 +787,7 @@
+ 		*(.text.hot._ZN12daObjMovebox5Bgc_c7gnd_posEPKNS_5Act_cEPKNS_8BgcSrc_cEif .text._ZN12daObjMovebox5Bgc_c7gnd_posEPKNS_5Act_cEPKNS_8BgcSrc_cEif .text.unlikely._ZN12daObjMovebox5Bgc_c7gnd_posEPKNS_5Act_cEPKNS_8BgcSrc_cEif)
+ 		*(.text.hot._ZN12daObjMovebox5Bgc_c7wrt_posERK4cXyz .text._ZN12daObjMovebox5Bgc_c7wrt_posERK4cXyz .text.unlikely._ZN12daObjMovebox5Bgc_c7wrt_posERK4cXyz)
+ 		*(.text.hot._ZN4dBgS9SplGrpChkEP14dBgS_SplGrpChk .text._ZN4dBgS9SplGrpChkEP14dBgS_SplGrpChk .text.unlikely._ZN4dBgS9SplGrpChkEP14dBgS_SplGrpChk)
++		*(.text.hot._ZN14dBgS_SplGrpChk4InitEv .text._ZN14dBgS_SplGrpChk4InitEv .text.unlikely._ZN14dBgS_SplGrpChk4InitEv)
+ 		*(.text.hot._ZN4dBgS12RideCallBackER13cBgS_PolyInfoP10fopAc_ac_c .text._ZN4dBgS12RideCallBackER13cBgS_PolyInfoP10fopAc_ac_c .text.unlikely._ZN4dBgS12RideCallBackER13cBgS_PolyInfoP10fopAc_ac_c)
+ 		*(.text.hot._ZN4dBgS12GetPolyColorER13cBgS_PolyInfo .text._ZN4dBgS12GetPolyColorER13cBgS_PolyInfo .text.unlikely._ZN4dBgS12GetPolyColorER13cBgS_PolyInfo)
+ 		*(.text.hot._ZN12daObjMovebox5Act_c7set_mtxEv .text._ZN12daObjMovebox5Act_c7set_mtxEv .text.unlikely._ZN12daObjMovebox5Act_c7set_mtxEv)
+@@ -811,6 +862,7 @@
+ 		*(.text.hot._Z25dComIfGd_setSimpleShadow2P4cXyzffR13cBgS_PolyInfosfP8GXTexObj .text._Z25dComIfGd_setSimpleShadow2P4cXyzffR13cBgS_PolyInfosfP8GXTexObj .text.unlikely._Z25dComIfGd_setSimpleShadow2P4cXyzffR13cBgS_PolyInfosfP8GXTexObj)
+ 		*(.text.hot._ZNK4cBgS9GetTriPlaEii .text._ZNK4cBgS9GetTriPlaEii .text.unlikely._ZNK4cBgS9GetTriPlaEii)
+ 		*(.text.hot._ZN21dDlst_shadowControl_c9setSimpleEP4cXyzffS1_sfP8GXTexObj .text._ZN21dDlst_shadowControl_c9setSimpleEP4cXyzffS1_sfP8GXTexObj .text.unlikely._ZN21dDlst_shadowControl_c9setSimpleEP4cXyzffS1_sfP8GXTexObj)
++		*(.text.hot._ZN20dDlst_shadowSimple_c3setEP4cXyzffS1_sfP8GXTexObj .text._ZN20dDlst_shadowSimple_c3setEP4cXyzffS1_sfP8GXTexObj .text.unlikely._ZN20dDlst_shadowSimple_c3setEP4cXyzffS1_sfP8GXTexObj)
+ 		*(.text.hot.n3dsShadowMinPx .text.n3dsShadowMinPx .text.unlikely.n3dsShadowMinPx)
+ 		*(.text.hot._ZN12dAttention_c12LockonTargetEi .text._ZN12dAttention_c12LockonTargetEi .text.unlikely._ZN12dAttention_c12LockonTargetEi)
+ 		*(.text.hot._ZN10dAttList_c8getActorEv .text._ZN10dAttList_c8getActorEv .text.unlikely._ZN10dAttList_c8getActorEv)
+@@ -865,6 +917,7 @@
+ 		*(.text.hot._ZN12dAttention_c12runSoundProcEv .text._ZN12dAttention_c12runSoundProcEv .text.unlikely._ZN12dAttention_c12runSoundProcEv)
+ 		*(.text.hot._ZN12dAttention_c11runDrawProcEv .text._ZN12dAttention_c11runDrawProcEv .text.unlikely._ZN12dAttention_c11runDrawProcEv)
+ 		*(.text.hot._ZNK15J3DAnmTevRegKey14getTevColorRegEtP10GXColorS10 .text._ZNK15J3DAnmTevRegKey14getTevColorRegEtP10GXColorS10 .text.unlikely._ZNK15J3DAnmTevRegKey14getTevColorRegEtP10GXColorS10)
++		*(.text.hot._Z27J3DGetKeyFrameInterpolationI2BEIsEEffP18J3DAnmKeyTableBasePT_ .text._Z27J3DGetKeyFrameInterpolationI2BEIsEEffP18J3DAnmKeyTableBasePT_ .text.unlikely._Z27J3DGetKeyFrameInterpolationI2BEIsEEffP18J3DAnmKeyTableBasePT_)
+ 		*(.text.hot._ZN12J3DTevBlock411getTevColorEj .text._ZN12J3DTevBlock411getTevColorEj .text.unlikely._ZN12J3DTevBlock411getTevColorEj)
+ 		*(.text.hot._ZL25daShip_headJointCallBack1P7J3DNodei .text._ZL25daShip_headJointCallBack1P7J3DNodei .text.unlikely._ZL25daShip_headJointCallBack1P7J3DNodei)
+ 		*(.text.hot._ZN8daShip_c18headJointCallBack1Ei .text._ZN8daShip_c18headJointCallBack1Ei .text.unlikely._ZN8daShip_c18headJointCallBack1Ei)
+@@ -971,6 +1024,8 @@
+ 		*(.text.hot._ZN12J3DTevBlock411setTevColorEjPK13J3DGXColorS10 .text._ZN12J3DTevBlock411setTevColorEjPK13J3DGXColorS10 .text.unlikely._ZN12J3DTevBlock411setTevColorEjPK13J3DGXColorS10)
+ 		*(.text.hot._ZN18J3DTevBlockPatched11setTevStageEj11J3DTevStage .text._ZN18J3DTevBlockPatched11setTevStageEj11J3DTevStage .text.unlikely._ZN18J3DTevBlockPatched11setTevStageEj11J3DTevStage)
+ 		*(.text.hot._ZN4dBgW11SplGrpChkRpEP14dBgS_SplGrpChki .text._ZN4dBgW11SplGrpChkRpEP14dBgS_SplGrpChki .text.unlikely._ZN4dBgW11SplGrpChkRpEP14dBgS_SplGrpChki)
++		*(.text.hot._ZN4dBgW12RwgSplGrpChkEtP14dBgS_SplGrpChk .text._ZN4dBgW12RwgSplGrpChkEtP14dBgS_SplGrpChk .text.unlikely._ZN4dBgW12RwgSplGrpChkEtP14dBgS_SplGrpChk)
++		*(.text.hot._Z15cM3d_CrossY_TriRK3VecS1_S1_RK8cM3dGPlaPS0_ .text._Z15cM3d_CrossY_TriRK3VecS1_S1_RK8cM3dGPlaPS0_ .text.unlikely._Z15cM3d_CrossY_TriRK3VecS1_S1_RK8cM3dGPlaPS0_)
+ 		*(.text.hot._ZN4dBgW11SphChkGrpRpEP11dBgS_SphChkPvii .text._ZN4dBgW11SphChkGrpRpEP11dBgS_SphChkPvii .text.unlikely._ZN4dBgW11SphChkGrpRpEP11dBgS_SphChkPvii)
+ 		*(.text.hot._Z17cM3d_Cross_AabSphPK8cM3dGAabPK8cM3dGSph .text._Z17cM3d_Cross_AabSphPK8cM3dGAabPK8cM3dGSph .text.unlikely._Z17cM3d_Cross_AabSphPK8cM3dGAabPK8cM3dGSph)
+ 		*(.text.hot._ZN4dBgW8SphChkRpEP11dBgS_SphChkPvi .text._ZN4dBgW8SphChkRpEP11dBgS_SphChkPvi .text.unlikely._ZN4dBgW8SphChkRpEP11dBgS_SphChkPvi)
+@@ -1033,6 +1088,7 @@
+ 		*(.text.hot._ZN18dMap_2DMtMapSpcl_c4drawEv .text._ZN18dMap_2DMtMapSpcl_c4drawEv .text.unlikely._ZN18dMap_2DMtMapSpcl_c4drawEv)
+ 		*(.text.hot.GXGetVtxAttrFmtv .text.GXGetVtxAttrFmtv .text.unlikely.GXGetVtxAttrFmtv)
+ 		*(.text.hot.GXLoadTlut .text.GXLoadTlut .text.unlikely.GXLoadTlut)
++		*(.text.hot.__GXFlushTextureState .text.__GXFlushTextureState .text.unlikely.__GXFlushTextureState)
+ 		*(.text.hot.GXSetDstAlpha .text.GXSetDstAlpha .text.unlikely.GXSetDstAlpha)
+ 		*(.text.hot.GXSetVtxAttrFmtv .text.GXSetVtxAttrFmtv .text.unlikely.GXSetVtxAttrFmtv)
+ 		*(.text.hot._ZN10daAgbsw0_c7ExeSubSEv .text._ZN10daAgbsw0_c7ExeSubSEv .text.unlikely._ZN10daAgbsw0_c7ExeSubSEv)
+@@ -1229,6 +1285,14 @@
+ 		*(.text.hot._ZN11dMap_2DSQ_c4drawEv .text._ZN11dMap_2DSQ_c4drawEv .text.unlikely._ZN11dMap_2DSQ_c4drawEv)
+ 		*(.text.hot.GXSetColorUpdate .text.GXSetColorUpdate .text.unlikely.GXSetColorUpdate)
+ 		*(.text.hot._ZL14daItem_ExecuteP8daItem_c .text._ZL14daItem_ExecuteP8daItem_c .text.unlikely._ZL14daItem_ExecuteP8daItem_c)
++		*(.text.hot._ZN8daItem_c15_daItem_executeEv .text._ZN8daItem_c15_daItem_executeEv .text.unlikely._ZN8daItem_c15_daItem_executeEv)
++		*(.text.hot._ZN8daItem_c12execWaitMainEv .text._ZN8daItem_c12execWaitMainEv .text.unlikely._ZN8daItem_c12execWaitMainEv)
++		*(.text.hot._ZN12daItemBase_c8animPlayEfffff .text._ZN12daItemBase_c8animPlayEfffff .text.unlikely._ZN12daItemBase_c8animPlayEfffff)
++		*(.text.hot._ZN8daItem_c18checkItemDisappearEv .text._ZN8daItem_c18checkItemDisappearEv .text.unlikely._ZN8daItem_c18checkItemDisappearEv)
++		*(.text.hot._ZN8daItem_c7set_mtxEv .text._ZN8daItem_c7set_mtxEv .text.unlikely._ZN8daItem_c7set_mtxEv)
++		*(.text.hot._ZN8daItem_c9timeCountEv .text._ZN8daItem_c9timeCountEv .text.unlikely._ZN8daItem_c9timeCountEv)
++		*(.text.hot._ZN8daItem_c14mode_proc_callEv .text._ZN8daItem_c14mode_proc_callEv .text.unlikely._ZN8daItem_c14mode_proc_callEv)
++		*(.text.hot._ZN8daItem_c12set_mtx_baseEP8J3DModel4cXyz5csXyz .text._ZN8daItem_c12set_mtx_baseEP8J3DModel4cXyz5csXyz .text.unlikely._ZN8daItem_c12set_mtx_baseEP8J3DModel4cXyz5csXyz)
+ 		*(.text.hot._ZN9daComing212_GLOBAL__N_112Mthd_ExecuteEPv .text._ZN9daComing212_GLOBAL__N_112Mthd_ExecuteEPv .text.unlikely._ZN9daComing212_GLOBAL__N_112Mthd_ExecuteEPv)
+ 		*(.text.hot._ZN9daComing25Act_c8_executeEv .text._ZN9daComing25Act_c8_executeEv .text.unlikely._ZN9daComing25Act_c8_executeEv)
+ 		*(.text.hot._ZN9daComing25Act_c10chase_shipEv .text._ZN9daComing25Act_c10chase_shipEv .text.unlikely._ZN9daComing25Act_c10chase_shipEv)
+@@ -1243,6 +1307,7 @@
+ 		*(.text.hot.n3dsGameInPlay .text.n3dsGameInPlay .text.unlikely.n3dsGameInPlay)
+ 		*(.text.hot._ZN10daAgbsw0_c8ExeSubM3Ev .text._ZN10daAgbsw0_c8ExeSubM3Ev .text.unlikely._ZN10daAgbsw0_c8ExeSubM3Ev)
+ 		*(.text.hot._ZN20dSv_player_collect_c14getTriforceNumEv .text._ZN20dSv_player_collect_c14getTriforceNumEv .text.unlikely._ZN20dSv_player_collect_c14getTriforceNumEv)
++		*(.text.hot._ZN20dSv_player_collect_c10isTriforceEh .text._ZN20dSv_player_collect_c10isTriforceEh .text.unlikely._ZN20dSv_player_collect_c10isTriforceEh)
+ 		*(.text.hot._Z16dKy_get_seacolorP7GXColorS0_ .text._Z16dKy_get_seacolorP7GXColorS0_ .text.unlikely._Z16dKy_get_seacolorP7GXColorS0_)
+ 		*(.text.hot._ZN15JPABaseShapeArc20getColorRegAnmMaxFrmEv .text._ZN15JPABaseShapeArc20getColorRegAnmMaxFrmEv .text.unlikely._ZN15JPABaseShapeArc20getColorRegAnmMaxFrmEv)
+ 		*(.text.hot._ZNSt23_Sp_counted_ptr_inplaceIN6aurora3dvd4impl11IterateNodeESaIvELN9__gnu_cxx12_Lock_policyE2EE10_M_disposeEv .text._ZNSt23_Sp_counted_ptr_inplaceIN6aurora3dvd4impl11IterateNodeESaIvELN9__gnu_cxx12_Lock_policyE2EE10_M_disposeEv .text.unlikely._ZNSt23_Sp_counted_ptr_inplaceIN6aurora3dvd4impl11IterateNodeESaIvELN9__gnu_cxx12_Lock_policyE2EE10_M_disposeEv)
+@@ -1259,6 +1324,8 @@
+ 		*(.text.hot._ZN12dCcD_GObjInf8ClrAtHitEv .text._ZN12dCcD_GObjInf8ClrAtHitEv .text.unlikely._ZN12dCcD_GObjInf8ClrAtHitEv)
+ 		*(.text.hot._ZN9dBgS_Acch14CalcWallBmdCylEv .text._ZN9dBgS_Acch14CalcWallBmdCylEv .text.unlikely._ZN9dBgS_Acch14CalcWallBmdCylEv)
+ 		*(.text.hot._ZN9dBgS_Acch6CrrPosER4dBgS .text._ZN9dBgS_Acch6CrrPosER4dBgS .text.unlikely._ZN9dBgS_Acch6CrrPosER4dBgS)
++		*(.text.hot._ZN9dBgS_Acch11GroundCheckER4dBgS .text._ZN9dBgS_Acch11GroundCheckER4dBgS .text.unlikely._ZN9dBgS_Acch11GroundCheckER4dBgS)
++		*(.text.hot._ZN9dBgS_Acch14GroundRoofProcER4dBgS .text._ZN9dBgS_Acch14GroundRoofProcER4dBgS .text.unlikely._ZN9dBgS_Acch14GroundRoofProcER4dBgS)
+ 		*(.text.hot._ZN12dBgS_AcchCir7SetWallEff .text._ZN12dBgS_AcchCir7SetWallEff .text.unlikely._ZN12dBgS_AcchCir7SetWallEff)
+ 		*(.text.hot._ZN4dCcS14MoveAfterCheckEv .text._ZN4dCcS14MoveAfterCheckEv .text.unlikely._ZN4dCcS14MoveAfterCheckEv)
+ 		*(.text.hot._ZN9dCcD_Stts5ClrAtEv .text._ZN9dCcD_Stts5ClrAtEv .text.unlikely._ZN9dCcD_Stts5ClrAtEv)
+@@ -1315,6 +1382,8 @@
+ 		*(.text.hot._ZN8dCamMath19rationalBezierRatioEff .text._ZN8dCamMath19rationalBezierRatioEff .text.unlikely._ZN8dCamMath19rationalBezierRatioEff)
+ 		*(.text.hot._ZNK7cSAngle3CosEv .text._ZNK7cSAngle3CosEv .text.unlikely._ZNK7cSAngle3CosEv)
+ 		*(.text.hot._ZN7cSGlobe3ValERK4cXyz .text._ZN7cSGlobe3ValERK4cXyz .text.unlikely._ZN7cSGlobe3ValERK4cXyz)
++		*(.text.hot._ZN7cSPolar3ValERK4cXyz .text._ZN7cSPolar3ValERK4cXyz .text.unlikely._ZN7cSPolar3ValERK4cXyz)
++		*(.text.hot._ZNK7cSPolar5GlobeEP7cSGlobe .text._ZNK7cSPolar5GlobeEP7cSGlobe .text.unlikely._ZNK7cSPolar5GlobeEP7cSGlobe)
+ 		*(.text.hot._Z9cM_atan2fff .text._Z9cM_atan2fff .text.unlikely._Z9cM_atan2fff)
+ 		*(.text.hot._ZN7cSAnglepLERKS_ .text._ZN7cSAnglepLERKS_ .text.unlikely._ZN7cSAnglepLERKS_)
+ 		*(.text.hot._ZN10daAgbsw0_c8ExeSubFAEv .text._ZN10daAgbsw0_c8ExeSubFAEv .text.unlikely._ZN10daAgbsw0_c8ExeSubFAEv)
+@@ -1411,6 +1480,10 @@
+ 		*(.text.hot._ZN8daTbox_c8boxCheckEv .text._ZN8daTbox_c8boxCheckEv .text.unlikely._ZN8daTbox_c8boxCheckEv)
+ 		*(.text.hot._ZN21dDlst_shadowControl_c4drawEPA4_f .text._ZN21dDlst_shadowControl_c4drawEPA4_f .text.unlikely._ZN21dDlst_shadowControl_c4drawEPA4_f)
+ 		*(.text.hot._ZN6J3DSys8reinitGXEv .text._ZN6J3DSys8reinitGXEv .text.unlikely._ZN6J3DSys8reinitGXEv)
++		*(.text.hot._ZN6J3DSys14reinitLightingEv .text._ZN6J3DSys14reinitLightingEv .text.unlikely._ZN6J3DSys14reinitLightingEv)
++		*(.text.hot._ZN6J3DSys15reinitPixelProcEv .text._ZN6J3DSys15reinitPixelProcEv .text.unlikely._ZN6J3DSys15reinitPixelProcEv)
++		*(.text.hot._ZN6J3DSys13reinitGenModeEv .text._ZN6J3DSys13reinitGenModeEv .text.unlikely._ZN6J3DSys13reinitGenModeEv)
++		*(.text.hot.GXSetChanAmbColor .text.GXSetChanAmbColor .text.unlikely.GXSetChanAmbColor)
+ 		*(.text.hot._ZN6J3DSys15reinitTransformEv .text._ZN6J3DSys15reinitTransformEv .text.unlikely._ZN6J3DSys15reinitTransformEv)
+ 		*(.text.hot._ZN9n3ds_bulk9texGenAllEv .text._ZN9n3ds_bulk9texGenAllEv .text.unlikely._ZN9n3ds_bulk9texGenAllEv)
+ 		*(.text.hot._ZN6J3DSys15reinitTevStagesEv .text._ZN6J3DSys15reinitTevStagesEv .text.unlikely._ZN6J3DSys15reinitTevStagesEv)
+@@ -1442,6 +1515,7 @@
+ 		*(.text.hot._Z18n3dsAlphaModelRectP18dDlst_alphaModel_cPA4_fS2_Pf .text._Z18n3dsAlphaModelRectP18dDlst_alphaModel_cPA4_fS2_Pf .text.unlikely._Z18n3dsAlphaModelRectP18dDlst_alphaModel_cPA4_fS2_Pf)
+ 		*(.text.hot._Z15drawAlphaBufferP10view_class7GXColorPKf .text._Z15drawAlphaBufferP10view_class7GXColorPKf .text.unlikely._Z15drawAlphaBufferP10view_class7GXColorPKf)
+ 		*(.text.hot._ZNK13J3DDrawBuffer8drawTailEv .text._ZNK13J3DDrawBuffer8drawTailEv .text.unlikely._ZNK13J3DDrawBuffer8drawTailEv)
++		*(.text.hot._ZL17n3dsSkipMatPacketP9J3DPacket .text._ZL17n3dsSkipMatPacketP9J3DPacket .text.unlikely._ZL17n3dsSkipMatPacketP9J3DPacket)
+ 		*(.text.hot._ZN10JFWDisplay8endFrameEv .text._ZN10JFWDisplay8endFrameEv .text.unlikely._ZN10JFWDisplay8endFrameEv)
+ 		*(.text.hot.n3dsSceneBusy .text.n3dsSceneBusy .text.unlikely.n3dsSceneBusy)
+ 		*(.text.hot.n3dsDecodeOverlap .text.n3dsDecodeOverlap .text.unlikely.n3dsDecodeOverlap)
+@@ -1492,6 +1566,7 @@
+ 		*(.text.hot._ZN8daShip_c11setRoomInfoEv .text._ZN8daShip_c11setRoomInfoEv .text.unlikely._ZN8daShip_c11setRoomInfoEv)
+ 		*(.text.hot._ZN4dBgS13GetGroundCodeER13cBgS_PolyInfo .text._ZN4dBgS13GetGroundCodeER13cBgS_PolyInfo .text.unlikely._ZN4dBgS13GetGroundCodeER13cBgS_PolyInfo)
+ 		*(.text.hot._ZN4dBgS10GetPolyId1Eiiijj .text._ZN4dBgS10GetPolyId1Eiiijj .text.unlikely._ZN4dBgS10GetPolyId1Eiiijj)
++		*(.text.hot._ZNK4cBgW11GetPolyInf1Ei .text._ZNK4cBgW11GetPolyInf1Ei .text.unlikely._ZNK4cBgW11GetPolyInf1Ei)
+ 		*(.text.hot._Z18dComIfGp_getReverbi .text._Z18dComIfGp_getReverbi .text.unlikely._Z18dComIfGp_getReverbi)
+ 		*(.text.hot._Z35dStage_roomRead_dt_c_GetReverbStageR14roomRead_classi .text._Z35dStage_roomRead_dt_c_GetReverbStageR14roomRead_classi .text.unlikely._Z35dStage_roomRead_dt_c_GetReverbStageR14roomRead_classi)
+ 		*(.text.hot._ZN8JUTVideo14preRetraceProcEj .text._ZN8JUTVideo14preRetraceProcEj .text.unlikely._ZN8JUTVideo14preRetraceProcEj)
+@@ -1790,6 +1865,7 @@
+ 		*(.text.hot._ZN4cCcS11ClrAtHitInfEv .text._ZN4cCcS11ClrAtHitInfEv .text.unlikely._ZN4cCcS11ClrAtHitInfEv)
+ 		*(.text.hot._ZN4cCcS11ClrTgHitInfEv .text._ZN4cCcS11ClrTgHitInfEv .text.unlikely._ZN4cCcS11ClrTgHitInfEv)
+ 		*(.text.hot._ZN4cCcS5ChkCoEv .text._ZN4cCcS5ChkCoEv .text.unlikely._ZN4cCcS5ChkCoEv)
++		*(.text.hot._ZN4cCcS10ChkNoHitCoEP8cCcD_ObjS1_ .text._ZN4cCcS10ChkNoHitCoEP8cCcD_ObjS1_ .text.unlikely._ZN4cCcS10ChkNoHitCoEP8cCcD_ObjS1_)
+ 		*(.text.hot._ZN4cCcS11ClrCoHitInfEv .text._ZN4cCcS11ClrCoHitInfEv .text.unlikely._ZN4cCcS11ClrCoHitInfEv)
+ 		*(.text.hot._ZNK15cCcD_DivideInfo3ChkERKS_ .text._ZNK15cCcD_DivideInfo3ChkERKS_ .text.unlikely._ZNK15cCcD_DivideInfo3ChkERKS_)
+ 		*(.text.hot._ZN4dBgS11ClrMoveFlagEv .text._ZN4dBgS11ClrMoveFlagEv .text.unlikely._ZN4dBgS11ClrMoveFlagEv)
+@@ -1800,10 +1876,12 @@
+ 		*(.text.hot._ZN14dComIfG_play_c12executeMagmaEv .text._ZN14dComIfG_play_c12executeMagmaEv .text.unlikely._ZN14dComIfG_play_c12executeMagmaEv)
+ 		*(.text.hot._ZN14dComIfG_play_c12executeGrassEv .text._ZN14dComIfG_play_c12executeGrassEv .text.unlikely._ZN14dComIfG_play_c12executeGrassEv)
+ 		*(.text.hot._ZN15dGrass_packet_c4calcEv .text._ZN15dGrass_packet_c4calcEv .text.unlikely._ZN15dGrass_packet_c4calcEv)
++		*(.text.hot._ZN13dGrass_data_c8hitCheckEi .text._ZN13dGrass_data_c8hitCheckEi .text.unlikely._ZN13dGrass_data_c8hitCheckEi)
+ 		*(.text.hot._ZN14dComIfG_play_c11executeTreeEv .text._ZN14dComIfG_play_c11executeTreeEv .text.unlikely._ZN14dComIfG_play_c11executeTreeEv)
+ 		*(.text.hot._ZN14dTree_packet_c4calcEv .text._ZN14dTree_packet_c4calcEv .text.unlikely._ZN14dTree_packet_c4calcEv)
+ 		*(.text.hot._ZN12dTree_data_c8hitCheckEP10fopAc_ac_ci .text._ZN12dTree_data_c8hitCheckEP10fopAc_ac_ci .text.unlikely._ZN12dTree_data_c8hitCheckEP10fopAc_ac_ci)
+ 		*(.text.hot._ZN12dCcMassS_Mng3ChkEP4cXyzPP10fopAc_ac_cP15dCcMassS_HitInf .text._ZN12dCcMassS_Mng3ChkEP4cXyzPP10fopAc_ac_cP15dCcMassS_HitInf .text.unlikely._ZN12dCcMassS_Mng3ChkEP4cXyzPP10fopAc_ac_cP15dCcMassS_HitInf)
++		*(.text.hot.PSVECMag .text.PSVECMag .text.unlikely.PSVECMag)
+ 		*(.text.hot._ZN15cCcD_DivideArea22CalcDivideInfoOverAreaEP15cCcD_DivideInfoRK8cM3dGAab .text._ZN15cCcD_DivideArea22CalcDivideInfoOverAreaEP15cCcD_DivideInfoRK8cM3dGAab .text.unlikely._ZN15cCcD_DivideArea22CalcDivideInfoOverAreaEP15cCcD_DivideInfoRK8cM3dGAab)
+ 		*(.text.hot._ZN14dComIfG_play_c11executeWoodEv .text._ZN14dComIfG_play_c11executeWoodEv .text.unlikely._ZN14dComIfG_play_c11executeWoodEv)
+ 		*(.text.hot._ZN14dComIfG_play_c13executeFlowerEv .text._ZN14dComIfG_play_c13executeFlowerEv .text.unlikely._ZN14dComIfG_play_c13executeFlowerEv)
+@@ -1816,6 +1894,22 @@
+ 		*(.text.hot._ZN14JPABaseEmitter19doStartFrameProcessEv .text._ZN14JPABaseEmitter19doStartFrameProcessEv .text.unlikely._ZN14JPABaseEmitter19doStartFrameProcessEv)
+ 		*(.text.hot._ZN14JPABaseEmitter20doTerminationProcessEv .text._ZN14JPABaseEmitter20doTerminationProcessEv .text.unlikely._ZN14JPABaseEmitter20doTerminationProcessEv)
+ 		*(.text.hot._ZN14JPABaseEmitter4calcEv .text._ZN14JPABaseEmitter4calcEv .text.unlikely._ZN14JPABaseEmitter4calcEv)
++		*(.text.hot._ZN14JPABaseEmitter12calcParticleEv .text._ZN14JPABaseEmitter12calcParticleEv .text.unlikely._ZN14JPABaseEmitter12calcParticleEv)
++		*(.text.hot._ZN14JPABaseEmitter15calcEmitterInfoEv .text._ZN14JPABaseEmitter15calcEmitterInfoEv .text.unlikely._ZN14JPABaseEmitter15calcEmitterInfoEv)
++		*(.text.hot._ZN14JPABaseEmitter9calcChildEv .text._ZN14JPABaseEmitter9calcChildEv .text.unlikely._ZN14JPABaseEmitter9calcChildEv)
++		*(.text.hot._Z12JPAGetDirMtxRKN9JGeometry5TVec3IfEEPA4_f .text._Z12JPAGetDirMtxRKN9JGeometry5TVec3IfEEPA4_f .text.unlikely._Z12JPAGetDirMtxRKN9JGeometry5TVec3IfEEPA4_f)
++		*(.text.hot._ZN14JPABaseEmitter15calcCreatePtclsEv .text._ZN14JPABaseEmitter15calcCreatePtclsEv .text.unlikely._ZN14JPABaseEmitter15calcCreatePtclsEv)
++		*(.text.hot._ZN7JPADraw9calcChildEP15JPABaseParticle .text._ZN7JPADraw9calcChildEP15JPABaseParticle .text.unlikely._ZN7JPADraw9calcChildEP15JPABaseParticle)
++		*(.text.hot._ZN15JPABaseParticle16checkCreateChildEv .text._ZN15JPABaseParticle16checkCreateChildEv .text.unlikely._ZN15JPABaseParticle16checkCreateChildEv)
++		*(.text.hot._ZN14JPABaseEmitter14createParticleEv .text._ZN14JPABaseEmitter14createParticleEv .text.unlikely._ZN14JPABaseEmitter14createParticleEv)
++		*(.text.hot._ZN14JPABaseEmitter7calcKeyEv .text._ZN14JPABaseEmitter7calcKeyEv .text.unlikely._ZN14JPABaseEmitter7calcKeyEv)
++		*(.text.hot._ZN15JPABaseParticle12calcVelocityEv .text._ZN15JPABaseParticle12calcVelocityEv .text.unlikely._ZN15JPABaseParticle12calcVelocityEv)
++		*(.text.hot._ZN15JPABaseParticle12calcPositionEv .text._ZN15JPABaseParticle12calcPositionEv .text.unlikely._ZN15JPABaseParticle12calcPositionEv)
++		*(.text.hot._ZN15JPABaseParticle12initParticleEv .text._ZN15JPABaseParticle12initParticleEv .text.unlikely._ZN15JPABaseParticle12initParticleEv)
++		*(.text.hot._ZN7JPADraw12initParticleEP15JPABaseParticle .text._ZN7JPADraw12initParticleEP15JPABaseParticle .text.unlikely._ZN7JPADraw12initParticleEP15JPABaseParticle)
++		*(.text.hot._ZN9JGeometry5TVec3IfE9setLengthERKS1_f .text._ZN9JGeometry5TVec3IfE9setLengthERKS1_f .text.unlikely._ZN9JGeometry5TVec3IfE9setLengthERKS1_f)
++		*(.text.hot._Z17JPAGetYZRotateMtxssPA4_f .text._Z17JPAGetYZRotateMtxssPA4_f .text.unlikely._Z17JPAGetYZRotateMtxssPA4_f)
++		*(.text.hot._ZN15JPAFieldManager4initEP15JPABaseParticle .text._ZN15JPAFieldManager4initEP15JPABaseParticle .text.unlikely._ZN15JPAFieldManager4initEP15JPABaseParticle)
+ 		*(.text.hot._ZN7JPADraw4calcEv .text._ZN7JPADraw4calcEv .text.unlikely._ZN7JPADraw4calcEv)
+ 		*(.text.hot._ZN15JPAFieldManager7preCalcEv .text._ZN15JPAFieldManager7preCalcEv .text.unlikely._ZN15JPAFieldManager7preCalcEv)
+ 		*(.text.hot._ZN13dPa_control_c6calc2DEv .text._ZN13dPa_control_c6calc2DEv .text.unlikely._ZN13dPa_control_c6calc2DEv)
+@@ -2023,6 +2117,8 @@
+ 		*(.text.hot._ZN12dAttention_c4DrawEv .text._ZN12dAttention_c4DrawEv .text.unlikely._ZN12dAttention_c4DrawEv)
+ 		*(.text.hot._ZN6dMap_c16mapBufferSendAGBEi .text._ZN6dMap_c16mapBufferSendAGBEi .text.unlikely._ZN6dMap_c16mapBufferSendAGBEi)
+ 		*(.text.hot._ZN6dMap_c14mapSetPointAllEv .text._ZN6dMap_c14mapSetPointAllEv .text.unlikely._ZN6dMap_c14mapSetPointAllEv)
++		*(.text.hot._ZN6dMap_c13drawPointMainEhhfffashhhh .text._ZN6dMap_c13drawPointMainEhhfffashhhh .text.unlikely._ZN6dMap_c13drawPointMainEhhfffashhhh)
++		*(.text.hot._ZN6dMap_c11drawPointGcEhfffashhhh .text._ZN6dMap_c11drawPointGcEhfffashhhh .text.unlikely._ZN6dMap_c11drawPointGcEhfffashhhh)
+ 		*(.text.hot._ZN7daAgb_c10FlashCheckEv .text._ZN7daAgb_c10FlashCheckEv .text.unlikely._ZN7daAgb_c10FlashCheckEv)
+ 		*(.text.hot._ZN12_GLOBAL__N_115n3dsMapSet2DOpaEP12dDlst_base_c .text._ZN12_GLOBAL__N_115n3dsMapSet2DOpaEP12dDlst_base_c .text.unlikely._ZN12_GLOBAL__N_115n3dsMapSet2DOpaEP12dDlst_base_c)
+ 		*(.text.hot._ZN12dDlst_list_c3setERPP12dDlst_base_cS3_S1_ .text._ZN12dDlst_list_c3setERPP12dDlst_base_cS3_S1_ .text.unlikely._ZN12dDlst_list_c3setERPP12dDlst_base_cS3_S1_)
+@@ -2031,6 +2127,8 @@
+ 		*(.text.hot.atanf .text.atanf .text.unlikely.atanf)
+ 		*(.text.hot._ZN19dPa_ripplePcallBack7executeEP14JPABaseEmitterP15JPABaseParticle .text._ZN19dPa_ripplePcallBack7executeEP14JPABaseEmitterP15JPABaseParticle .text.unlikely._ZN19dPa_ripplePcallBack7executeEP14JPABaseEmitterP15JPABaseParticle)
+ 		*(.text.hot._ZN14dTree_packet_c4drawEv .text._ZN14dTree_packet_c4drawEv .text.unlikely._ZN14dTree_packet_c4drawEv)
++		*(.text.hot._Z15GFLoadPosMtxImmPA4_fj .text._Z15GFLoadPosMtxImmPA4_fj .text.unlikely._Z15GFLoadPosMtxImmPA4_fj)
++		*(.text.hot._ZZN14dTree_packet_c4drawEvENK3$_1clERA3_A4_fi .text._ZZN14dTree_packet_c4drawEvENK3$_1clERA3_A4_fi .text.unlikely._ZZN14dTree_packet_c4drawEvENK3$_1clERA3_A4_fi)
+ 		*(.text.hot._Z13GFSetVtxDescvP13GXVtxDescList .text._Z13GFSetVtxDescvP13GXVtxDescList .text.unlikely._Z13GFSetVtxDescvP13GXVtxDescList)
+ 		*(.text.hot.n3dsGxFlushVtxState .text.n3dsGxFlushVtxState .text.unlikely.n3dsGxFlushVtxState)
+ 		*(.text.hot._Z16GFSetVtxAttrFmtv8GXVtxFmtP16GXVtxAttrFmtList .text._Z16GFSetVtxAttrFmtv8GXVtxFmtP16GXVtxAttrFmtList .text.unlikely._Z16GFSetVtxAttrFmtv8GXVtxFmtP16GXVtxAttrFmtList)
+@@ -2179,6 +2277,7 @@
+ 		*(.text.hot._Z14fopCam_ExecuteP12camera_class .text._Z14fopCam_ExecuteP12camera_class .text.unlikely._Z14fopCam_ExecuteP12camera_class)
+ 		*(.text.hot._ZL10daSea_DrawP9sea_class .text._ZL10daSea_DrawP9sea_class .text.unlikely._ZL10daSea_DrawP9sea_class)
+ 		*(.text.hot._ZN4dBgW9RoofChkRpEP12dBgS_RoofChki .text._ZN4dBgW9RoofChkRpEP12dBgS_RoofChki .text.unlikely._ZN4dBgW9RoofChkRpEP12dBgS_RoofChki)
++		*(.text.hot._ZN4dBgW10RwgRoofChkEtP12dBgS_RoofChk .text._ZN4dBgW10RwgRoofChkEtP12dBgS_RoofChk .text.unlikely._ZN4dBgW10RwgRoofChkEtP12dBgS_RoofChk)
+ 		*(.text.hot._ZN4cBgW12RwgLineCheckEtP11cBgS_LinChk .text._ZN4cBgW12RwgLineCheckEtP11cBgS_LinChk .text.unlikely._ZN4cBgW12RwgLineCheckEtP11cBgS_LinChk)
+ 		*(.text.hot._Z17cM3d_Cross_LinTriPK8cM3dGLinPK8cM3dGTriP3Vecbb .text._Z17cM3d_Cross_LinTriPK8cM3dGLinPK8cM3dGTriP3Vecbb .text.unlikely._Z17cM3d_Cross_LinTriPK8cM3dGLinPK8cM3dGTriP3Vecbb)
+ 		*(.text.hot._Z17cM3d_Cross_LinPlaPK8cM3dGLinPK8cM3dGPlaP3Vecbb .text._Z17cM3d_Cross_LinPlaPK8cM3dGLinPK8cM3dGPlaP3Vecbb .text.unlikely._Z17cM3d_Cross_LinPlaPK8cM3dGLinPK8cM3dGPlaP3Vecbb)
+@@ -2353,6 +2452,7 @@
+ 		*(.text.hot._ZN9daObjNest12_GLOBAL__N_19Mthd_DrawEPv .text._ZN9daObjNest12_GLOBAL__N_19Mthd_DrawEPv .text.unlikely._ZN9daObjNest12_GLOBAL__N_19Mthd_DrawEPv)
+ 		*(.text.hot._ZN20JPADrawExecLoadExTex4execEPK14JPADrawContext .text._ZN20JPADrawExecLoadExTex4execEPK14JPADrawContext .text.unlikely._ZN20JPADrawExecLoadExTex4execEPK14JPADrawContext)
+ 		*(.text.hot._ZN18dPa_trackEcallBack7executeEP14JPABaseEmitter .text._ZN18dPa_trackEcallBack7executeEP14JPABaseEmitter .text.unlikely._ZN18dPa_trackEcallBack7executeEP14JPABaseEmitter)
++		*(.text.hot._ZN18dPa_trackEcallBack12getMaxWaterYEPN9JGeometry5TVec3IfEE .text._ZN18dPa_trackEcallBack12getMaxWaterYEPN9JGeometry5TVec3IfEE .text.unlikely._ZN18dPa_trackEcallBack12getMaxWaterYEPN9JGeometry5TVec3IfEE)
+ 		*(.text.hot._ZN14J3DModelLoader15setupBBoardInfoEv .text._ZN14J3DModelLoader15setupBBoardInfoEv .text.unlikely._ZN14J3DModelLoader15setupBBoardInfoEv)
+ 		*(.text.hot.ndspChnSetPaused .text.ndspChnSetPaused .text.unlikely.ndspChnSetPaused)
+ 		*(.text.hot._ZN6dMap_c15mapDrawIconSelfEssh .text._ZN6dMap_c15mapDrawIconSelfEssh .text.unlikely._ZN6dMap_c15mapDrawIconSelfEssh)
+@@ -2487,6 +2587,126 @@
+ 		*(.text.hot._ZN11daNpc_kam_c4drawEv .text._ZN11daNpc_kam_c4drawEv .text.unlikely._ZN11daNpc_kam_c4drawEv)
+ 		*(.text.hot._ZL9daKN_DrawP8kn_class .text._ZL9daKN_DrawP8kn_class .text.unlikely._ZL9daKN_DrawP8kn_class)
+ 		*(.text.hot._ZN19JPADynamicsBlockArc16getAirResistRndmEv .text._ZN19JPADynamicsBlockArc16getAirResistRndmEv .text.unlikely._ZN19JPADynamicsBlockArc16getAirResistRndmEv)
++		*(.text.hot._ZL13n3dsFontAtlasPKN7ResFONT4GLY1E .text._ZL13n3dsFontAtlasPKN7ResFONT4GLY1E .text.unlikely._ZL13n3dsFontAtlasPKN7ResFONT4GLY1E)
++		*(.text.hot._ZN12_GLOBAL__N_111N3dsKzBatch5flushEv .text._ZN12_GLOBAL__N_111N3dsKzBatch5flushEv .text.unlikely._ZN12_GLOBAL__N_111N3dsKzBatch5flushEv)
++		*(.text.hot._Z12fopDwIt_NextP16create_tag_class .text._Z12fopDwIt_NextP16create_tag_class .text.unlikely._Z12fopDwIt_NextP16create_tag_class)
++		*(.text.hot._ZL14fopDwIt_GetTagv* .text._ZL14fopDwIt_GetTagv* .text.unlikely._ZL14fopDwIt_GetTagv*)
++		*(.text.hot._ZN4cBgW11MakeBlckBndEiP4cXyzS1_ .text._ZN4cBgW11MakeBlckBndEiP4cXyzS1_ .text.unlikely._ZN4cBgW11MakeBlckBndEiP4cXyzS1_)
++		*(.text.hot._Z17dStage_searchNamePKc .text._Z17dStage_searchNamePKc .text.unlikely._Z17dStage_searchNamePKc)
++		*(.text.hot._ZNK4cXyz6normZCEv .text._ZNK4cXyz6normZCEv .text.unlikely._ZNK4cXyz6normZCEv)
++		*(.text.hot._ZN14mDoExt_McaMorf4calcEt .text._ZN14mDoExt_McaMorf4calcEt .text.unlikely._ZN14mDoExt_McaMorf4calcEt)
++		*(.text.hot._ZNK26J3DShapeMtxMultiConcatView4loadEv .text._ZNK26J3DShapeMtxMultiConcatView4loadEv .text.unlikely._ZNK26J3DShapeMtxMultiConcatView4loadEv)
++		*(.text.hot._ZN16dEvent_manager_c8mainProcEv .text._ZN16dEvent_manager_c8mainProcEv .text.unlikely._ZN16dEvent_manager_c8mainProcEv)
++		*(.text.hot._ZN4cBgW14MakeBlckMinMaxEiP4cXyzS1_ .text._ZN4cBgW14MakeBlckMinMaxEiP4cXyzS1_ .text.unlikely._ZN4cBgW14MakeBlckMinMaxEiP4cXyzS1_)
++		*(.text.hot._ZN7JPADraw12calcParticleEP15JPABaseParticle .text._ZN7JPADraw12calcParticleEP15JPABaseParticle .text.unlikely._ZN7JPADraw12calcParticleEP15JPABaseParticle)
++		*(.text.hot._ZL16daBridge_ExecuteP12bridge_class .text._ZL16daBridge_ExecuteP12bridge_class .text.unlikely._ZL16daBridge_ExecuteP12bridge_class)
++		*(.text.hot._ZN28mDoExt_MtxCalcAnmBlendTblOld4calcEt .text._ZN28mDoExt_MtxCalcAnmBlendTblOld4calcEt .text.unlikely._ZN28mDoExt_MtxCalcAnmBlendTblOld4calcEt)
++		*(.text.hot._ZN15JPABaseParticle8incFrameEv .text._ZN15JPABaseParticle8incFrameEv .text.unlikely._ZN15JPABaseParticle8incFrameEv)
++		*(.text.hot._ZN19mDoExt_3DlineMat1_c4drawEv .text._ZN19mDoExt_3DlineMat1_c4drawEv .text.unlikely._ZN19mDoExt_3DlineMat1_c4drawEv)
++		*(.text.hot._Z17mDoExt_setJ3DDataPA4_fPK16J3DTransformInfot .text._Z17mDoExt_setJ3DDataPA4_fPK16J3DTransformInfot .text.unlikely._Z17mDoExt_setJ3DDataPA4_fPK16J3DTransformInfot)
++		*(.text.hot._ZN21daMajuu_Flag_packet_c9setNrmVtxEP4cXyzi .text._ZN21daMajuu_Flag_packet_c9setNrmVtxEP4cXyzi .text.unlikely._ZN21daMajuu_Flag_packet_c9setNrmVtxEP4cXyzi)
++		*(.text.hot._ZN15daSail_packet_c9setNrmVtxEP4cXyzii .text._ZN15daSail_packet_c9setNrmVtxEP4cXyzii .text.unlikely._ZN15daSail_packet_c9setNrmVtxEP4cXyzii)
++		*(.text.hot._Z21get_cloth_anim_factorP4cXyzS0_S0_i .text._Z21get_cloth_anim_factorP4cXyzS0_S0_i .text.unlikely._Z21get_cloth_anim_factorP4cXyzS0_S0_i)
++		*(.text.hot._ZN19mDoExt_3DlineMat1_c6updateEtR7GXColorP12dKy_tevstr_c .text._ZN19mDoExt_3DlineMat1_c6updateEtR7GXColorP12dKy_tevstr_c .text.unlikely._ZN19mDoExt_3DlineMat1_c6updateEtR7GXColorP12dKy_tevstr_c)
++		*(.text.hot._ZN8J3DShape15isSameVcdVatCmdEPS_ .text._ZN8J3DShape15isSameVcdVatCmdEPS_ .text.unlikely._ZN8J3DShape15isSameVcdVatCmdEPS_)
++		*(.text.hot._Z18J3DGDSetTexImgAttr10GXTexMapIDtt8GXTexFmt .text._Z18J3DGDSetTexImgAttr10GXTexMapIDtt8GXTexFmt .text.unlikely._Z18J3DGDSetTexImgAttr10GXTexMapIDtt8GXTexFmt)
++		*(.text.hot._Z13fpcEx_ExecuteP18base_process_class .text._Z13fpcEx_ExecuteP18base_process_class .text.unlikely._Z13fpcEx_ExecuteP18base_process_class)
++		*(.text.hot._ZN15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf .text._ZN15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf .text.unlikely._ZN15J3DMtxCalcBasic4initERK3VecRA3_A4_Kf)
++		*(.text.hot._Z17J3DGDSetTexImgPtr10GXTexMapIDPv .text._Z17J3DGDSetTexImgPtr10GXTexMapIDPv .text.unlikely._Z17J3DGDSetTexImgPtr10GXTexMapIDPv)
++		*(.text.hot._Z13fpcDw_ExecuteP18base_process_class .text._Z13fpcDw_ExecuteP18base_process_class .text.unlikely._Z13fpcDw_ExecuteP18base_process_class)
++		*(.text.hot._ZN26JPADrawExecRegisterPrmCEnv4execEPK14JPADrawContextP15JPABaseParticle .text._ZN26JPADrawExecRegisterPrmCEnv4execEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZN26JPADrawExecRegisterPrmCEnv4execEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN14JPAVortexField4calcEP12JPAFieldDataP15JPABaseParticle .text._ZN14JPAVortexField4calcEP12JPAFieldDataP15JPABaseParticle .text.unlikely._ZN14JPAVortexField4calcEP12JPAFieldDataP15JPABaseParticle)
++		*(.text.hot._Z13fpcBs_ExecuteP18base_process_class .text._Z13fpcBs_ExecuteP18base_process_class .text.unlikely._Z13fpcBs_ExecuteP18base_process_class)
++		*(.text.hot._ZN18dSalvage_control_c11checkRegistEi .text._ZN18dSalvage_control_c11checkRegistEi .text.unlikely._ZN18dSalvage_control_c11checkRegistEi)
++		*(.text.hot._Z17fpcPause_IsEnablePvh .text._Z17fpcPause_IsEnablePvh .text.unlikely._Z17fpcPause_IsEnablePvh)
++		*(.text.hot._ZN12J3DMatPacket9beginDiffEv .text._ZN12J3DMatPacket9beginDiffEv .text.unlikely._ZN12J3DMatPacket9beginDiffEv)
++		*(.text.hot._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_PfS2_ .text._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_PfS2_ .text.unlikely._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_PfS2_)
++		*(.text.hot._ZN12J3DMatPacket7endDiffEv .text._ZN12J3DMatPacket7endDiffEv .text.unlikely._ZN12J3DMatPacket7endDiffEv)
++		*(.text.hot._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_ff .text._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_ff .text.unlikely._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_ff)
++		*(.text.hot._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_S0_f .text._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_S0_f .text.unlikely._ZL25get_cloth_anim_sub_factorP4cXyzS0_S0_S0_f)
++		*(.text.hot._Z17cM3d_Cross_CylSphPK8cM3dGCylPK8cM3dGSphP3VecPf .text._Z17cM3d_Cross_CylSphPK8cM3dGCylPK8cM3dGSphP3VecPf .text.unlikely._Z17cM3d_Cross_CylSphPK8cM3dGCylPK8cM3dGSphP3VecPf)
++		*(.text.hot._ZN18dSalvage_control_c7getKindEi .text._ZN18dSalvage_control_c7getKindEi .text.unlikely._ZN18dSalvage_control_c7getKindEi)
++		*(.text.hot._ZN15dCloth_packet_c4plotEv .text._ZN15dCloth_packet_c4plotEv .text.unlikely._ZN15dCloth_packet_c4plotEv)
++		*(.text.hot._ZN15dCloth_packet_c9getFactorEP4cXyzS1_S1_fffii .text._ZN15dCloth_packet_c9getFactorEP4cXyzS1_S1_fffii .text.unlikely._ZN15dCloth_packet_c9getFactorEP4cXyzS1_S1_fffii)
++		*(.text.hot._ZN22daPirate_Flag_packet_c9setNrmVtxEP4cXyzii .text._ZN22daPirate_Flag_packet_c9setNrmVtxEP4cXyzii .text.unlikely._ZN22daPirate_Flag_packet_c9setNrmVtxEP4cXyzii)
++		*(.text.hot._Z7MtxPushv .text._Z7MtxPushv .text.unlikely._Z7MtxPushv)
++		*(.text.hot._Z23dKyw_pntwind_get_vecpowP4cXyz .text._Z23dKyw_pntwind_get_vecpowP4cXyz .text.unlikely._Z23dKyw_pntwind_get_vecpowP4cXyz)
++		*(.text.hot._Z15majuu_flag_moveP14daMajuu_Flag_c .text._Z15majuu_flag_moveP14daMajuu_Flag_c .text.unlikely._Z15majuu_flag_moveP14daMajuu_Flag_c)
++		*(.text.hot._ZN12_GLOBAL__N_15wdAddERKNS_4WdDlEj .text._ZN12_GLOBAL__N_15wdAddERKNS_4WdDlEj .text.unlikely._ZN12_GLOBAL__N_15wdAddERKNS_4WdDlEj)
++		*(.text.hot.GDSetArraySized .text.GDSetArraySized .text.unlikely.GDSetArraySized)
++		*(.text.hot._ZN14J2DGrafContext5placeERKN9JGeometry5TBox2IfEE .text._ZN14J2DGrafContext5placeERKN9JGeometry5TBox2IfEE .text.unlikely._ZN14J2DGrafContext5placeERKN9JGeometry5TBox2IfEE)
++		*(.text.hot._ZN6dBgWSv11CopyBackVtxEv .text._ZN6dBgWSv11CopyBackVtxEv .text.unlikely._ZN6dBgWSv11CopyBackVtxEv)
++		*(.text.hot._ZN14J3DMtxCalcMaya4initERK3VecRA3_A4_Kf .text._ZN14J3DMtxCalcMaya4initERK3VecRA3_A4_Kf .text.unlikely._ZN14J3DMtxCalcMaya4initERK3VecRA3_A4_Kf)
++		*(.text.hot._ZN9J2DWindow16drawFrameTextureEP10JUTTextureffffttttb .text._ZN9J2DWindow16drawFrameTextureEP10JUTTextureffffttttb .text.unlikely._ZN9J2DWindow16drawFrameTextureEP10JUTTextureffffttttb)
++		*(.text.hot._Z9esa_s_subPvS_ .text._Z9esa_s_subPvS_ .text.unlikely._Z9esa_s_subPvS_)
++		*(.text.hot._ZN11J3DMaterial13setCurrentMtxEv .text._ZN11J3DMaterial13setCurrentMtxEv .text.unlikely._ZN11J3DMaterial13setCurrentMtxEv)
++		*(.text.hot._ZN4cBgW9GetTriPlaEi .text._ZN4cBgW9GetTriPlaEi .text.unlikely._ZN4cBgW9GetTriPlaEi)
++		*(.text.hot._ZN5dWood5Anm_c9mode_normEPNS_8Packet_cE .text._ZN5dWood5Anm_c9mode_normEPNS_8Packet_cE .text.unlikely._ZN5dWood5Anm_c9mode_normEPNS_8Packet_cE)
++		*(.text.hot._ZNK10JUTResFont11getFontCodeEi .text._ZNK10JUTResFont11getFontCodeEi .text.unlikely._ZNK10JUTResFont11getFontCodeEi)
++		*(.text.hot._ZNK4cBgW9GetTriGrpEi .text._ZNK4cBgW9GetTriGrpEi .text.unlikely._ZNK4cBgW9GetTriGrpEi)
++		*(.text.hot._Z11mDoCPd_Readv .text._Z11mDoCPd_Readv .text.unlikely._Z11mDoCPd_Readv)
++		*(.text.hot._ZL12daKb_ExecuteP8kb_class .text._ZL12daKb_ExecuteP8kb_class .text.unlikely._ZL12daKb_ExecuteP8kb_class)
++		*(.text.hot._ZN17JPADrawCalcScaleY4calcEPK14JPADrawContextP15JPABaseParticle .text._ZN17JPADrawCalcScaleY4calcEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZN17JPADrawCalcScaleY4calcEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN18dSalvage_control_c6getPosEi .text._ZN18dSalvage_control_c6getPosEi .text.unlikely._ZN18dSalvage_control_c6getPosEi)
++		*(.text.hot._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_P3Vec .text._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_P3Vec .text.unlikely._Z17cM3d_Cross_SphSphPK8cM3dGSphS1_P3Vec)
++		*(.text.hot._ZN13daHo_packet_c9setNrmVtxEP4cXyzii .text._ZN13daHo_packet_c9setNrmVtxEP4cXyzii .text.unlikely._ZN13daHo_packet_c9setNrmVtxEP4cXyzii)
++		*(.text.hot._ZN12dDoor_info_c15drawCheck_localEv .text._ZN12dDoor_info_c15drawCheck_localEv .text.unlikely._ZN12dDoor_info_c15drawCheck_localEv)
++		*(.text.hot._ZThn4_N29JPADrawCalcColorAnmFrameMerge4calcEPK14JPADrawContextP15JPABaseParticle .text._ZThn4_N29JPADrawCalcColorAnmFrameMerge4calcEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZThn4_N29JPADrawCalcColorAnmFrameMerge4calcEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN15JPABaseParticle9initChildEPS_ .text._ZN15JPABaseParticle9initChildEPS_ .text.unlikely._ZN15JPABaseParticle9initChildEPS_)
++		*(.text.hot._ZN11cBgS_GndChkC1Ev .text._ZN11cBgS_GndChkC1Ev .text.unlikely._ZN11cBgS_GndChkC1Ev)
++		*(.text.hot._ZN17dMagma_ballPath_c4calcEfhi .text._ZN17dMagma_ballPath_c4calcEfhi .text.unlikely._ZN17dMagma_ballPath_c4calcEfhi)
++		*(.text.hot._ZN18dSalvage_control_c9getRoomNoEi .text._ZN18dSalvage_control_c9getRoomNoEi .text.unlikely._ZN18dSalvage_control_c9getRoomNoEi)
++		*(.text.hot._ZN10JUTResFont14drawChar_scaleEffffib .text._ZN10JUTResFont14drawChar_scaleEffffib .text.unlikely._ZN10JUTResFont14drawChar_scaleEffffib)
++		*(.text.hot._ZN24JPADrawCalcChildScaleOut4calcEPK14JPADrawContextP15JPABaseParticle .text._ZN24JPADrawCalcChildScaleOut4calcEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZN24JPADrawCalcChildScaleOut4calcEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN18dSalvage_control_c9getSaveNoEi .text._ZN18dSalvage_control_c9getSaveNoEi .text.unlikely._ZN18dSalvage_control_c9getSaveNoEi)
++		*(.text.hot._ZN18dSalvage_control_c11getSwitchNoEi .text._ZN18dSalvage_control_c11getSwitchNoEi .text.unlikely._ZN18dSalvage_control_c11getSwitchNoEi)
++		*(.text.hot._ZN11J3DTevStage15setTevStageInfoERK15J3DTevStageInfo .text._ZN11J3DTevStage15setTevStageInfoERK15J3DTevStageInfo .text.unlikely._ZN11J3DTevStage15setTevStageInfoERK15J3DTevStageInfo)
++		*(.text.hot._ZN5dWood6Unit_c4procEPNS_8Packet_cE .text._ZN5dWood6Unit_c4procEPNS_8Packet_cE .text.unlikely._ZN5dWood6Unit_c4procEPNS_8Packet_cE)
++		*(.text.hot._ZL18searchActor_Ko_HnaPvS_ .text._ZL18searchActor_Ko_HnaPvS_ .text.unlikely._ZL18searchActor_Ko_HnaPvS_)
++		*(.text.hot._ZL18searchActor_Ko_BouPvS_ .text._ZL18searchActor_Ko_BouPvS_ .text.unlikely._ZL18searchActor_Ko_BouPvS_)
++		*(.text.hot._ZThn4_N32JPADrawCalcTextureAnmIndexRandom4calcEPK14JPADrawContextP15JPABaseParticle .text._ZThn4_N32JPADrawCalcTextureAnmIndexRandom4calcEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZThn4_N32JPADrawCalcTextureAnmIndexRandom4calcEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN12dDoor_info_c13frontCheckOldEv .text._ZN12dDoor_info_c13frontCheckOldEv .text.unlikely._ZN12dDoor_info_c13frontCheckOldEv)
++		*(.text.hot._ZN13dSv_zoneBit_c8isSwitchEi .text._ZN13dSv_zoneBit_c8isSwitchEi .text.unlikely._ZN13dSv_zoneBit_c8isSwitchEi)
++		*(.text.hot._Z7MtxPullv .text._Z7MtxPullv .text.unlikely._Z7MtxPullv)
++		*(.text.hot._ZN10JUTGamePad4readEv .text._ZN10JUTGamePad4readEv .text.unlikely._ZN10JUTGamePad4readEv)
++		*(.text.hot._Z17cM3d_Cross_CpsCylRK8cM3dGCpsRK8cM3dGCylP3Vec .text._Z17cM3d_Cross_CpsCylRK8cM3dGCpsRK8cM3dGCylP3Vec .text.unlikely._Z17cM3d_Cross_CpsCylRK8cM3dGCpsRK8cM3dGCylP3Vec)
++		*(.text.hot._Z17cM3d_Check_LinLinPK8cM3dGLinS1_PfS2_ .text._Z17cM3d_Check_LinLinPK8cM3dGLinS1_PfS2_ .text.unlikely._Z17cM3d_Check_LinLinPK8cM3dGLinS1_PfS2_)
++		*(.text.hot.C_MTXRotTrig .text.C_MTXRotTrig .text.unlikely.C_MTXRotTrig)
++		*(.text.hot._ZNK12cCcD_SphAttr7CrossCoERK12cCcD_CylAttrPf .text._ZNK12cCcD_SphAttr7CrossCoERK12cCcD_CylAttrPf .text.unlikely._ZNK12cCcD_SphAttr7CrossCoERK12cCcD_CylAttrPf)
++		*(.text.hot._ZN12dDoor_info_c12checkExecuteEv .text._ZN12dDoor_info_c12checkExecuteEv .text.unlikely._ZN12dDoor_info_c12checkExecuteEv)
++		*(.text.hot._ZN20JPADrawExecSetTexMtx4execEPK14JPADrawContextP15JPABaseParticle .text._ZN20JPADrawExecSetTexMtx4execEPK14JPADrawContextP15JPABaseParticle .text.unlikely._ZN20JPADrawExecSetTexMtx4execEPK14JPADrawContextP15JPABaseParticle)
++		*(.text.hot._ZN17dMagma_ballPath_c6updateEv .text._ZN17dMagma_ballPath_c6updateEv .text.unlikely._ZN17dMagma_ballPath_c6updateEv)
++		*(.text.hot._ZN10JUTGamePad7CButton6updateEPK9PADStatusj .text._ZN10JUTGamePad7CButton6updateEPK9PADStatusj .text.unlikely._ZN10JUTGamePad7CButton6updateEPK9PADStatusj)
++		*(.text.hot._ZN7JPADraw9initChildEP15JPABaseParticleS1_ .text._ZN7JPADraw9initChildEP15JPABaseParticleS1_ .text.unlikely._ZN7JPADraw9initChildEP15JPABaseParticleS1_)
++		*(.text.hot._ZNK12cCcD_SphAttr9CrossAtTgERK14cCcD_ShapeAttrP4cXyz .text._ZNK12cCcD_SphAttr9CrossAtTgERK14cCcD_ShapeAttrP4cXyz .text.unlikely._ZNK12cCcD_SphAttr9CrossAtTgERK14cCcD_ShapeAttrP4cXyz)
++		*(.text.hot._ZN14J3DIndTevStage18setIndTevStageInfoERK18J3DIndTevStageInfo .text._ZN14J3DIndTevStage18setIndTevStageInfoERK18J3DIndTevStageInfo .text.unlikely._ZN14J3DIndTevStage18setIndTevStageInfoERK18J3DIndTevStageInfo)
++		*(.text.hot._ZN10daKnob00_c11setEventPrmEv .text._ZN10daKnob00_c11setEventPrmEv .text.unlikely._ZN10daKnob00_c11setEventPrmEv)
++		*(.text.hot._ZN12JKRAramPiece10orderAsyncEijjjP12JKRAramBlockPFvjE .text._ZN12JKRAramPiece10orderAsyncEijjjP12JKRAramBlockPFvjE .text.unlikely._ZN12JKRAramPiece10orderAsyncEijjjP12JKRAramBlockPFvjE)
++		*(.text.hot._ZN12dDoor_info_c12adjoinPlayerEv .text._ZN12dDoor_info_c12adjoinPlayerEv .text.unlikely._ZN12dDoor_info_c12adjoinPlayerEv)
++		*(.text.hot._ZL15nodeCallBack_UkP7J3DNodei .text._ZL15nodeCallBack_UkP7J3DNodei .text.unlikely._ZL15nodeCallBack_UkP7J3DNodei)
++		*(.text.hot._ZN9dCcD_Stts8GetGSttsEv .text._ZN9dCcD_Stts8GetGSttsEv .text.unlikely._ZN9dCcD_Stts8GetGSttsEv)
++		*(.text.hot._Z12mDoMtx_XrotSPA4_fs .text._Z12mDoMtx_XrotSPA4_fs .text.unlikely._Z12mDoMtx_XrotSPA4_fs)
++		*(.text.hot._Z7ep_moveP8ep_class .text._Z7ep_moveP8ep_class .text.unlikely._Z7ep_moveP8ep_class)
++		*(.text.hot._Z11normal_moveP8kb_class .text._Z11normal_moveP8kb_class .text.unlikely._Z11normal_moveP8kb_class)
++		*(.text.hot._ZL12daEp_ExecuteP8ep_class .text._ZL12daEp_ExecuteP8ep_class .text.unlikely._ZL12daEp_ExecuteP8ep_class)
++		*(.text.hot._ZN10daNpc_Uk_c8_executeEv .text._ZN10daNpc_Uk_c8_executeEv .text.unlikely._ZN10daNpc_Uk_c8_executeEv)
++		*(.text.hot._ZN10daKnob00_c4drawEv .text._ZN10daKnob00_c4drawEv .text.unlikely._ZN10daKnob00_c4drawEv)
++		*(.text.hot._ZN13dPa_control_c9setSimpleEtPK4cXyzhRK7GXColorS5_i .text._ZN13dPa_control_c9setSimpleEtPK4cXyzhRK7GXColorS5_i .text.unlikely._ZN13dPa_control_c9setSimpleEtPK4cXyzhRK7GXColorS5_i)
++		*(.text.hot._ZN12dDoor_info_c9checkAreaEfff .text._ZN12dDoor_info_c9checkAreaEfff .text.unlikely._ZN12dDoor_info_c9checkAreaEfff)
++		*(.text.hot._ZN10daAgbsw0_c7ExeSubFEv .text._ZN10daAgbsw0_c7ExeSubFEv .text.unlikely._ZN10daAgbsw0_c7ExeSubFEv)
++		*(.text.hot._ZN10daKnob00_c7executeEv .text._ZN10daKnob00_c7executeEv .text.unlikely._ZN10daKnob00_c7executeEv)
++		*(.text.hot._ZN24daPy_swimTailEcallBack_c12getMaxWaterYEPN9JGeometry5TVec3IfEE .text._ZN24daPy_swimTailEcallBack_c12getMaxWaterYEPN9JGeometry5TVec3IfEE .text.unlikely._ZN24daPy_swimTailEcallBack_c12getMaxWaterYEPN9JGeometry5TVec3IfEE)
++		*(.text.hot._ZN10JUTGamePad6CStick6updateEaaNS_10EStickModeENS_11EWhichStickE .text._ZN10JUTGamePad6CStick6updateEaaNS_10EStickModeENS_11EWhichStickE .text.unlikely._ZN10JUTGamePad6CStick6updateEaaNS_10EStickModeENS_11EWhichStickE)
++		*(.text.hot._ZL9part_moveP8st_classi .text._ZL9part_moveP8st_classi .text.unlikely._ZL9part_moveP8st_classi)
++		*(.text.hot._ZN9dMCloth_c9setNrmVtxEP4cXyzii .text._ZN9dMCloth_c9setNrmVtxEP4cXyzii .text.unlikely._ZN9dMCloth_c9setNrmVtxEP4cXyzii)
++		*(.text.hot._ZN7JStudio8TAdaptor27adaptor_updateVariableValueEPNS_7TObjectEj .text._ZN7JStudio8TAdaptor27adaptor_updateVariableValueEPNS_7TObjectEj .text.unlikely._ZN7JStudio8TAdaptor27adaptor_updateVariableValueEPNS_7TObjectEj)
++		*(.text.hot._ZN5dWood6Unit_c17cc_hit_before_cutEPNS_8Packet_cE .text._ZN5dWood6Unit_c17cc_hit_before_cutEPNS_8Packet_cE .text.unlikely._ZN5dWood6Unit_c17cc_hit_before_cutEPNS_8Packet_cE)
++		*(.text.hot._Z12mahou_se_setPvS_ .text._Z12mahou_se_setPvS_ .text.unlikely._Z12mahou_se_setPvS_)
++		*(.text.hot._ZN14dNpc_PathRun_c12chkPointPassE4cXyzb .text._ZN14dNpc_PathRun_c12chkPointPassE4cXyzb .text.unlikely._ZN14dNpc_PathRun_c12chkPointPassE4cXyzb)
++		*(.text.hot._ZN12J3DJointTree13makeHierarchyEP7J3DNodePPK17J3DModelHierarchyP16J3DMaterialTablePP8J3DShape .text._ZN12J3DJointTree13makeHierarchyEP7J3DNodePPK17J3DModelHierarchyP16J3DMaterialTablePP8J3DShape .text.unlikely._ZN12J3DJointTree13makeHierarchyEP7J3DNodePPK17J3DModelHierarchyP16J3DMaterialTablePP8J3DShape)
++		*(.text.hot._ZL19fopAcM_findObjectCBP10fopAc_ac_cPv .text._ZL19fopAcM_findObjectCBP10fopAc_ac_cPv .text.unlikely._ZL19fopAcM_findObjectCBP10fopAc_ac_cPv)
++		*(.text.hot._ZN12JKRAramPiece9orderSyncEijjjP12JKRAramBlock .text._ZN12JKRAramPiece9orderSyncEijjjP12JKRAramBlock .text.unlikely._ZN12JKRAramPiece9orderSyncEijjjP12JKRAramBlock)
++		*(.text.hot._ZN10daObjFlame5Act_c16liftup_magmarockEPvS1_ .text._ZN10daObjFlame5Act_c16liftup_magmarockEPvS1_ .text.unlikely._ZN10daObjFlame5Act_c16liftup_magmarockEPvS1_)
+ 		*(.text.unlikely .text.*_unlikely .text.unlikely.*)
+ 		*(.text.exit .text.exit.*)
+ 		*(.text.startup .text.startup.*)
+diff -ruN a/n3ds/src/gpu_3ds.cpp b/n3ds/src/gpu_3ds.cpp
+--- a/n3ds/src/gpu_3ds.cpp	2026-12-24 22:22:27.832349596 +0000
++++ b/n3ds/src/gpu_3ds.cpp	2026-12-24 22:22:28.102607465 +0000
+@@ -2855,7 +2855,7 @@
+ // Core 1 (core1_threads, Claude): every thread made through pthread_create (cos_sdk OS threads: audio/DSP emulation, DVD/ARAM loading, alarms; the AI DMA
+ // and DSP interrupt threads) runs on the New 3DS's core 1, so the game thread has core 0 to itself (the renderer owner is on core 2). cos_sdk already runs
+ // these threads in parallel on the PC build (os_internal.h: one OS lock, real host threads), so this changes timing only, as more host cores do.
+-extern "C" int n3dsFifoThreadMode(void) {
++extern "C" { int g_n3dsFifoMode = -1; } extern "C" int n3dsFifoThreadMode(void) {   // the answer is also kept in a plain global: the FIFO reads that (build.sh, fifo_3ds.cpp), no call and no barrier per draw
+   static const int on = [] {
+     Performance3ds config;
+     if (FILE* f = std::fopen(N3DS_ROOT "/performance.ini", "r")) { config.read(f); std::fclose(f); }
+@@ -2869,7 +2869,7 @@
+     }
+     return config.fifoThread ? 1 : 0;
+   }();
+-  return on;
++  return g_n3dsFifoMode = on;
+ }
+ // One-shot stack size for the next pthread (aurora_3ds.cpp sets it before Aurora creates its FIFO worker, a std::jthread with default attributes:
+ // the worker runs the recorder, which needs far more than the 32 KB default here).
+@@ -3883,7 +3883,7 @@
+   quit = true; LightEvent_Signal(&go); threadJoin(thread, 500000000ull); threadFree(thread); thread = nullptr;
+ }
+ }  // namespace paintthread
+-extern "C" int n3dsPaintThreadOn(void) { return g_perf.paintThread ? 1 : 0; }
++extern "C" { int g_n3dsPaintMade = 0; } extern "C" int n3dsPaintThreadOn(void) { return g_perf.paintThread ? 1 : 0; }
+ extern "C" void n3dsPaintJoin(int why);
+ // start the paint on the painter thread; 0 = not available (the caller paints itself)
+ extern "C" int n3dsPaintAsync(void (*paint)(void)) {
+@@ -3910,7 +3910,7 @@
+   }
+   n3dsJ3dSysCopy(sys);   // the state the game thread's draw pass left (the painter's starting point, as when it painted on this thread)
+   fn = paint;
+-  busy.store(true, std::memory_order_release);
++  g_n3dsPaintMade = 1; busy.store(true, std::memory_order_release);   // from now on every FIFO operation calls n3dsFifoTouch
+   startTick = svcGetSystemTick();
+   LightEvent_Signal(&go);
+   return 1;
+@@ -3932,16 +3932,18 @@
+     paintTicks = joinWait = joinAt = 0; joinsBy[0] = joinsBy[1] = joinsBy[2] = joinsBy[3] = joinsBy[4] = 0;
+   }
+ }
++// (Claude) this thread's id, asked of the kernel once per thread (0: not asked yet); the painter asked before every FIFO operation, ~185 times a frame
++static inline u32 myThreadId() { static __thread u32 id = 0; if (!id) svcGetThreadId(&id, CUR_THREAD_HANDLE); return id; }
+ static inline bool n3dsPaintOtherThreadBusy() {
+   using namespace paintthread;
+   if (!busy.load(std::memory_order_acquire)) return false;
+-  u32 me = 0; svcGetThreadId(&me, CUR_THREAD_HANDLE);
++  const u32 me = myThreadId();
+   return me != threadId;
+ }
+ // aurora fifo.cpp: before every FIFO buffer operation (drain, rewind, publish, grow)
+ extern "C" void n3dsFifoTouch(const char* what, void*) {
+   if (!n3dsPaintOtherThreadBusy()) return;
+-  u32 me = 0; svcGetThreadId(&me, CUR_THREAD_HANDLE);
++  const u32 me = myThreadId();
+   if (me == g_mainThreadId) { n3dsPaintJoin(2); return; }
+   static int n = 0;
+   if (n++ < 8) n3dsLog("[paint-thread] WARNING fifo %s from thread %lu during a paint\n", what, (unsigned long)me);
+@@ -3949,7 +3951,7 @@
+ // game code that shares state with the painter (particle emitters, CPU-skinned models)
+ extern "C" void n3dsPaintRaceCheck(const char*) {
+   if (!n3dsPaintOtherThreadBusy()) return;
+-  u32 me = 0; svcGetThreadId(&me, CUR_THREAD_HANDLE);
++  const u32 me = myThreadId();
+   if (me == g_mainThreadId) n3dsPaintJoin(3);
+ }
+ // (Claude v152) game code: is the 3D squeezed for the full-width screen (1) or pillarboxed 4:3 (0)? m_Do_graphic.cpp's DOF slices size their quads by it
+diff -ruN a/n3ds/src/main_3ds.cpp b/n3ds/src/main_3ds.cpp
+--- a/n3ds/src/main_3ds.cpp	2026-12-24 22:22:27.828183009 +0000
++++ b/n3ds/src/main_3ds.cpp	2026-12-24 22:22:28.108466638 +0000
+@@ -235,7 +235,7 @@
+ // Env N3DS_CRASH_HANDLER=0 leaves faults to the system (Luma's exception screen).
+ extern "C" const char* n3dsHitchStage(void);
+ extern "C" const char* n3dsSettingsTrail(void);   // (Claude RC93) gpu_3ds.cpp: how far Settings got
+-#define N3DS_BUILD_TAG "2.0.2"
++#define N3DS_BUILD_TAG "2.0.3-testB"
+ extern "C" const char* n3dsBuildTag(void) { return N3DS_BUILD_TAG; }   // (Claude RC95) report_3ds.h
+ namespace {
+ alignas(8) uint8_t s_crashStack[0x4000];
+@@ -288,7 +288,7 @@
+ }
+ }  // namespace
+ extern "C" void n3dsCrashInstallHere(void) { if (crashOn()) threadOnException(crashHandler, s_crashStack + sizeof s_crashStack, WRITE_DATA_TO_HANDLER_STACK); }
+-extern "C" { __thread int g_n3dsGameThreadCreate = 0; }   // (Claude RC93) > 0: the thread being made is the game's (gpu_3ds.cpp)
++namespace n3ds_prof { void readEnabled(); } extern "C" { __thread int g_n3dsGameThreadCreate = 0; }   // (Claude RC93) > 0: the thread being made is the game's (gpu_3ds.cpp)
+ extern "C" Thread __real_threadCreate(ThreadFunc, void*, size_t, int, int, bool);
+ // (Claude RC94) test: how fast would this be on an Old 3DS? env.txt N3DS_OLD3DS_TEST=1 on a New 3DS: 268 MHz without the L2 cache, and nothing on cores 2
+ // and 3. Only the speed is tried: the memory is still the New 3DS's (an Old 3DS gives a game far less), and the real one gives core 1 no more than this.
+@@ -321,7 +321,7 @@
+     n3dsLog("[cpu-mode] New3DS speedup 1 requested clock/L2 3 service %08lx configure %08lx\n",(unsigned long)cpuServiceResult,(unsigned long)cpuConfigureResult);
+   }else n3dsLog("[cpu-mode] New3DS check %08lx result %d\n",(unsigned long)cpuModelResult,int(cpuIsNew));
+ 
+-  n3dsLog("[build] CitroWaker 2.0.1 (audio hotfix on 2.0 RC105; v345: first-start guide, What is new page, photo gallery, play stats, hold a slot to change items, bottom screen colours, boss rush Grand tour and practice, tracker in every language, 3D by the slider alone (N3DS_STEREO=0 never), wide 2D edges (N3DS_LEGEND_WIDE=0, N3DS_SIDE_PANELS=0 old); RC101 v337: draws near the camera at sea relative to the eye (N3DS_EYE_REL=0, N3DS_STAR_REL=0 old), half-rate shadows removed, matrix_batch=0 of the first-start file ignored, texture decisions built in (N3DS_TEXFMT_BUILTIN=0), sea texture warp only with Sea waves Full (N3DS_SEA_WARP=1 always), faster decoder and renderer loops (N3DS_GX_QUICK=0, N3DS_PACK_ROWS=0, N3DS_ROOM_INSERT=1, N3DS_DIRECT_GEO=0 old), feature review fixes; RC100 v336: messages for a missing or wrong disc image and missing sound firmware, failed saves are reported, a lost save file is restored from its copies, boss rush Hero damage; RC99 v335: stereo slices take their own texels (N3DS_STEREO_SMEAR=1 old), texture cache cleared after the units are set, room surfaces always rebuilt (N3DS_ROOM_SAFE=0 old: walls vanished on the console); RC98 v334: 2D pictures joined only when narrowed alike (telescope; N3DS_GROUP_SPAN=0 old), game PGO retrained, achievement popup, boss rush difficulties; RC97 v333: Stereo 3D crash (null texture) fixed, Settings > Advanced > Flicker test; RC96 v332: title and file select: one or two blur layers instead of eight (N3DS_DOF_MENU_ALL=1 old), 160 ms of sound ahead there, glow layer always full width, plain sea at 800px (N3DS_SEA_WARP_800=1 = RC95), photo camera turns as the game's, [wall] FLICKERS lines; RC95 v331: room entry: textures converted ahead and on the worker only (N3DS_ROOM_TEX_AHEAD=0, N3DS_TEX_ENTRY_WORKER=0 old), faster conversion and assembler (N3DS_TEX_FASTCONV=0, N3DS_ASM_QUICK=0), texfmt.bin appended (N3DS_TEXFMT_APPEND=0), report page after a crash; RC94 v330: 800px picture kept in 256-pixel lines so copies need no repack (N3DS_MAIN_256=0 old), hot switches and tables cheaper (N3DS_KNOWN_CLEAR=0, N3DS_XSCALE_FAST=0), clouds never through the mist layer, GF vertex state fix, stereo 3D back at 400px (stereo_trail.txt, N3DS_STEREO_TEST=1), tracker and achievements, boss rush, RetroAchievements client, old 3DS speed test (N3DS_OLD3DS_TEST=1); RC93 v329: platform threads never use the game's heaps (N3DS_THREAD_HOST=0 old), Settings opens through one checked entry with settings_trail.txt, first materials in a third of the time (N3DS_MAT_QUICK=0), no SD card work on the render thread at a stage change (N3DS_SHADER_IO_WAIT=0), tunic colours (qol.ini tunic), Hold 30 FPS (hold_fps, default off), real shadows only around their caster (N3DS_SHADOW_CASTER=0), cheaper unchanged batches (N3DS_STATE_SHARE, N3DS_RETAIN_SEQ, N3DS_EVENT_REUSE=0, N3DS_NET_CAP=32 old); RC92 v328: indoor mist in one small layer (N3DS_MIST_LAYER=0 old), one-pass clouds and island water, small scratch clears, glow layer only where glows are, real shadows in fewer and smaller passes (N3DS_SHADOW_FILL=0 old), alpha-0 draws left out (N3DS_ZERO_ALPHA=0), no sky painted behind the sea (N3DS_SEA_COVER=0), changing geometry decoded into kept buffers (N3DS_RETAIN_DYN=0), no draw refused for a texture still converting (N3DS_TEX_PREVIEW=0), 664 KB more VRAM at 800px and the HUD layer returns (N3DS_VRAM_TIGHT=0, N3DS_HUD_RETURN=0), partial repacks (N3DS_REPACK_PART=0), crisper stars at 800px (N3DS_STAR_CRISP=0), [wall] lines when a large surface goes missing or black (N3DS_WALL_WATCH=0); RC91 v327: frame overlap real and on (Settings > Advanced; queue entries wait on the side, N3DS_FRAME_OVERLAP=0 old), 800px frame end without a GPU wait, last list sent before the pacing sleep; half-size sky and clouds at 800px inside the scratch's memory; frame clear by memory fill (N3DS_HW_CLEAR=0 old); consumed draw events destroyed by the decoder core (N3DS_LAZY_POP=0 old); audio rests between blocks (N3DS_AUDIO_BREATH_US); HUD layer drawn only where the HUD is (N3DS_HUD_BOXES=0 old), shapes matched without looking at every primitive (N3DS_SHAPE_PART=0 old), steady pacing catches up after a slightly late frame; photo mode (hold SELECT); interface in 11 languages (ui_language); translated game text: accents, number words, Ukrainian and Brazilian Portuguese packs; new Settings, catalog and prompts; HUD kept on screen; RC90 v326: runs of draws that differ only in matrices (characters, shadow images, buildings) joined into one, their corners moved on the CPU (N3DS_POSE_RUN=0 old, 2 shadows only); HUD check reads uniforms in place; hw6 PGO retrained; RC89 v325: old profiling switches on the card ignored; textures over the budget shown from a quick conversion at once (N3DS_TEX_QUICK_MS), images whose memory moved on keep their last picture (N3DS_TEX_RACE); mod packs not walked at start when the folder list is unchanged; WWHD HUD: R and ZR art on the right buttons, R prompt back; D-pad moves on the sea chart and dungeon map instead of closing them, one step a press in every menu; a needed mod scan rests between reads; lava blobs ten to a primitive (N3DS_MAGMA_BATCH=0 old), texture matrix by pose (N3DS_TEX_PALETTE), runs of one shape grouped (N3DS_REPEAT_RUNS); RC88 v324: texture verification with 32-bit lanes, constant colours without floorf (exact); shader switches paste recorded command words (citro3d progwords.c, same words, N3DS_PROG_WORDS=0 old, 2 verify); RC87 v323: built-in answers for 948 materials (found on a PC): no material search on the render core, none cut by the time limit and kept wrong on the SD card; ww_bundle*.bin not read any more; RC86 v322: materials: every J3D material of the disc checked against the renderer (tools/mataudit); the ones that fell back to first texture times vertex colour have hand-checked programs (matprog.cpp); RC85 v321: Wind God's Aria stone (Gale Isle) and Puppet Ganon's floor water drawn through the sky list keep that frame's sky at full resolution (with Sky resolution Half the stone vanished and the entrance looked open); RC84 v320: Ice Ring Isle wind wall: hand-checked combiner program (matprog.cpp; was red-brown first-texture-times-vertex-colour fallback); N3DS_SKIP_GROUP diag, ev-dump TEV detail; RC83 v319: Settings: engine switches, experiments and Texture source hidden (Advanced = Prepare game + Logging); RC82 v318: Stereo 3D removed (row hidden, setting ignored, never turns on) until its console crash is fixed; RC81 v317: Settings labels: no bare On/Off on shown rows, rows renamed Sky resolution, Particle amount, Sea surface detail, Shadow quality, Skip offscreen meshes; RC80 v316: particle atlas: images whose coordinates run past the edge (sea spray, GX_CLAMP) get a replicated-edge border in steps of 4 texels (N3DS_FX_ATLAS_PAD=0 old), images kept as drawn for the atlas build (between frames the spray read differently: atlas never built for ~1600 frames), atlases convert without lossy formats (clouds were up to 9 levels off); sea particle events ~30 -> ~6 a frame, atlas on == off byte-identical (sea, Dragon Roost, Outset); N3DS_FX_UV_DUMP=1 diag; RC79 v315: frame overlap (citro3d renderqueue.c, default off): C3D_FrameBegin does not wait for the GPU, the frame records into a second command buffer and draw arena and the old wait happens at its first hand-off (wrapped gxCmdQueueAdd, split, kick, frame end); geometry frees wait 3 frames while on; N3DS_FRAME_OVERLAP=1 on / 2 test (every frame deferred) / performance.ini frame_overlap=1; A/B knob overlap_on; [overlap] lines; HUD layer tail memo (N3DS_HUD_TAIL_MEMO=0 old); RC78 v314: Settings > Graphics > Sea surface: Light draws the sea grid at every other line (33x33, default Full; N3DS_SEA_LIGHT=0/1 overrides; emulator ~10%% of the grid vertices sent instead of ~36%%); N3DS_EV_DUMP=<frame> N3DS_EV_DUMP_GROUP=<group> renderer diag; N3DS_LINK_CPU_SKIN=1 experiment (CPU-skinned Link, measured no gain, off); RC77 v313: sea grid culling: only the chunks of each sea grid row inside the camera's (widened) side planes are sent, ~35%% of the 8446 vertices at sea, exact (N3DS_SEA_CULL=0 old; [sea] grid cull line every 600 frames); N3DS_SEA_SKIP=1 cost test; N3DS_MISS_DUMP_GROUP=<group> renderer diag; RC76 v312: first-seen textures converted at once only while the scene is busy (event, fade, first 60 frames of a stage or room; d_s_play n3dsSceneBusy), else within N3DS_TEX_FILL_PLAY_MS (default 4 ms) and the rest on the worker: console RC74 combat hitches 66-217 ms; [tex-async] scene busy; RC75 v311: menus wait one frame per pass (Get mods and Settings key repeat counted spinning passes: held d-pad scrolled far too fast on the console); RC74 v310: 3DSR removed from the code (upscale_3ds.h gone; an old upscale400 key in performance.ini is ignored and dropped on the next save); RC73 v309: 22 more mods in Settings > Get mods (14 characters incl. Sora, Wolf Link, Midna, Malon & Romani; N64 OoT and MM HUDs; gender-neutral text; Pirate Zelda) and an Other tab for packs that are not a character, HUD or text (N3DS_SETTINGS_TEST=getmodsN opens tab N); RC72 v308: Stereo 3D (Settings > Display, default off, 400px): the right eye made on the GPU from the left eye's picture and depth in ~15 shifted passes, HUD on the screen plane via stencil marks (stereo_3ds.h; N3DS_STEREO_PX/CONV/NEAR, N3DS_STEREO_ALPHA, debug 1-4 with diagnostics); stars drawn as soft 2-pixel splats (console: 1-pixel squares became jittering 1x2 lines; N3DS_STAR_SOFT=0 old); sleep / wake logged; COS_TIME_HOUR test clock; RC71 v307: Picto Box photos kept are also saved as .bmp in 3ds/ww3ds/pictographs (Settings > Gameplay Save photos, default on; background writer); shader warm-up lists read and written on the SD card by the background writer, not the renderer (console: ~1 s stall at title and file select); RC70 v306: Settings > Gameplay button remapping (A B X Y L R ZL ZR rows, on top of buttons.ini), Quick save on SELECT (default on), tapping the bottom-screen map = Map button; RC69 v305: effect textures (common + area particle resources) shown to the renderer a few per frame after loading so the first hit spark / flash / smoke does not stutter (N3DS_FX_WARM=0 off); N3DS_NATIVE_SPANS=1 J3D packet measurement; RC68 v304: Earth Temple doors (door12) heap estimate fits the 3DS (no failed first attempt); RC67 v303: black / flickering walls and floors: a texture the producer vouched for by hash but the verify pass had just retired is revived instead of converting live memory the game is rewriting (N3DS_TEX_HINT_REVIVE=0 old; [tex-async] hint revives), N3DS_TEX_STALE_DIAG=1 lists stale textures; RC66 v302: poison mist batching OFF by default (it lost the mist colour on the 3DS; N3DS_POISON_BATCH=1 on), N3DS_POISON_NOZ=1 test; texture cache: dropping retired textures forgets this frame's validated entries (black / flickering objects under memory pressure); RC65 v301: live map kept when unchanged (N3DS_ROUTE_SKIP=0 off), one-argument actor lookups through the ID table, flower batching opt-in N3DS_FLOWER_BATCH=1; RC64 v300: Settings > Graphics > Sky: Half res draws the sky dome and far cloud layers into a 128x256 layer and stretches it (default Full; env N3DS_SKY_HALF=0/1 overrides); Settings > Graphics > Preset: Original / Faster / Fastest set the seven speed trade-off rows at once (not resolution or pacing); Link texture animations: a cutscene resource of the wrong type is refused and the current animation kept (heap corruption on late-stage boots); RC63 v299: HUD and repeated draws merged: a draw joins the previous one when every state register changed since holds its old value again (N3DS_NET_APPEND=0 old), a palette load identical to the last one is skipped (N3DS_TLUT_SKIP=0 old), HUD pictures pre-transformed on the CPU with one shared matrix (N3DS_J2D_PRETRANSFORM=0 old); emulator renderer draws -10..13%%, pause menu pixel-identical; actor heap estimates that are too small fail softly as on the GameCube (Cabana puzzle crash fixed), OOM line names the heap and is flushed; RC62 v298: trees (dWood) in batches of 5-10 through the ten matrix slots, exact (Forbidden Woods decoder batches 54 -> 6; N3DS_WOOD_BATCH=0 old); RC61 v297: fewer GX draws: Dragon Roost volcanic ash one draw per colour run instead of 8 per flake (~1950 -> ~150 filter draws a frame, exact; N3DS_KAZANBAI_BATCH=0 old), snow one GX_QUADS list per call (N3DS_SNOW_BATCH=0 old), round shadow batches one triangle list (N3DS_SHADOW_TRILIST=0 old); RC60 v296: per-area shader lists for all areas bundled (first visits warmed; N3DS_SHADER_BUNDLE=0 off); Resume where saved (Settings > Gameplay, default off); crash.txt crash report (N3DS_CRASH_HANDLER=0 off); RC59 v295: animation keyframe lookup remembers each curve's last segment (exact: 0 of 524k lookups differ from the bisect; N3DS_ANIM_MEMO=0 old, =2 verify); render loop next-event prefetch as A/B knob prefetch_on (default off, N3DS_EV_PREFETCH=1 on; console only); RC58 v294: Earth Temple poison mist movement: loop invariants (camera direction, drift, wind list) computed once a frame, exact (emulator room 9 poison_move 19%% -> 7%% of the game thread; N3DS_POISON_FAST=0 old, =2 verify); RC57 v293: game source recovered (WWHD ZR label + hidden R prompt and Effects Lighter everywhere were missing from RC55/RC56 builds); Earth Temple poison mist drawn as one batch (N3DS_POISON_BATCH=0 off, =2 red test); collision block bounds kept in registers; RC56 v292: Settings: every choice explains itself (what it does, faster or original look), Resolution is 400px or 800px (3DSR removed); Prepare game checks free thread slots and tries cores 3,2,0 (console RC55 could not start: all 32 slots used), compile and texture workers no longer try core 1 (each refusal cost a slot), first-seen textures with no stand-in converted at once within 20 ms a frame (N3DS_TEX_FILL_MS, Earth Temple vanishing); on RC55 v291: bottom screen even grid (map card 4..204 x 3..203, column 209..316) + Wind Waker bar under the map (tap = conduct); on RC54 v290: Settings > Advanced > Prepare game (one-time pass over every disc texture, fills the texture format memo texfmt.bin; prepared.txt); texfmt memo flat sorted lookup, 2 MB load limit; RC53: round shadows batched up to 10 per draw when their screen areas do not overlap (exact; env N3DS_SHADOW_BATCH=0 off); per-area shader warm-up during the load fade (cache/shaders/<stage>.txt; N3DS_SHADER_WARM=0 off); save indicator on the Settings pill (N3DS_SAVE_INDICATOR=0 off); [hitch] shader assembly ms; RC52 v288: effects: consecutive particle draws that differ only in their small texture drawn as one through a texture atlas (exact; A/B knob atlas_off, env N3DS_FX_ATLAS=0 off), Settings > Graphics > Effects: Lighter = half the particles everywhere (default Full); RC51 v287: stutter work: texture format decisions remembered across boots (texfmt.bin, title and first visits convert ~40%% faster), saves and backups written in 16 KB pieces that let disc reads go first, backup 1.5 s after the save at low priority, [hitch] lines name the cause of a long frame; RC50 v286: replay exact-miss memo (lava/cave colour-animated instances no longer rescan the whole bucket per draw, A/B memo_off), small-block allocator grows to 160 spans while 16 MiB of heap room remains (console: 1-2.4k locked mallocs a frame once the 96 spans filled), hw6 PGO retrained incl. Cave01, Logging switch in Settings > Advanced (default off: no log file, no stats text, no heap walks); RC49 v285: event reaper on core 0, DSP mail ring without clock calls, A/B shader_resident + reaper_off; RC48 RC47 texture stand-ins, RC46 pacing knobs, RC45 3DSR off)\n");
++  n3dsLog("[build] CitroWaker 2.0.3-testB (speed test B, on 2.0.2; v345: first-start guide, What is new page, photo gallery, play stats, hold a slot to change items, bottom screen colours, boss rush Grand tour and practice, tracker in every language, 3D by the slider alone (N3DS_STEREO=0 never), wide 2D edges (N3DS_LEGEND_WIDE=0, N3DS_SIDE_PANELS=0 old); RC101 v337: draws near the camera at sea relative to the eye (N3DS_EYE_REL=0, N3DS_STAR_REL=0 old), half-rate shadows removed, matrix_batch=0 of the first-start file ignored, texture decisions built in (N3DS_TEXFMT_BUILTIN=0), sea texture warp only with Sea waves Full (N3DS_SEA_WARP=1 always), faster decoder and renderer loops (N3DS_GX_QUICK=0, N3DS_PACK_ROWS=0, N3DS_ROOM_INSERT=1, N3DS_DIRECT_GEO=0 old), feature review fixes; RC100 v336: messages for a missing or wrong disc image and missing sound firmware, failed saves are reported, a lost save file is restored from its copies, boss rush Hero damage; RC99 v335: stereo slices take their own texels (N3DS_STEREO_SMEAR=1 old), texture cache cleared after the units are set, room surfaces always rebuilt (N3DS_ROOM_SAFE=0 old: walls vanished on the console); RC98 v334: 2D pictures joined only when narrowed alike (telescope; N3DS_GROUP_SPAN=0 old), game PGO retrained, achievement popup, boss rush difficulties; RC97 v333: Stereo 3D crash (null texture) fixed, Settings > Advanced > Flicker test; RC96 v332: title and file select: one or two blur layers instead of eight (N3DS_DOF_MENU_ALL=1 old), 160 ms of sound ahead there, glow layer always full width, plain sea at 800px (N3DS_SEA_WARP_800=1 = RC95), photo camera turns as the game's, [wall] FLICKERS lines; RC95 v331: room entry: textures converted ahead and on the worker only (N3DS_ROOM_TEX_AHEAD=0, N3DS_TEX_ENTRY_WORKER=0 old), faster conversion and assembler (N3DS_TEX_FASTCONV=0, N3DS_ASM_QUICK=0), texfmt.bin appended (N3DS_TEXFMT_APPEND=0), report page after a crash; RC94 v330: 800px picture kept in 256-pixel lines so copies need no repack (N3DS_MAIN_256=0 old), hot switches and tables cheaper (N3DS_KNOWN_CLEAR=0, N3DS_XSCALE_FAST=0), clouds never through the mist layer, GF vertex state fix, stereo 3D back at 400px (stereo_trail.txt, N3DS_STEREO_TEST=1), tracker and achievements, boss rush, RetroAchievements client, old 3DS speed test (N3DS_OLD3DS_TEST=1); RC93 v329: platform threads never use the game's heaps (N3DS_THREAD_HOST=0 old), Settings opens through one checked entry with settings_trail.txt, first materials in a third of the time (N3DS_MAT_QUICK=0), no SD card work on the render thread at a stage change (N3DS_SHADER_IO_WAIT=0), tunic colours (qol.ini tunic), Hold 30 FPS (hold_fps, default off), real shadows only around their caster (N3DS_SHADOW_CASTER=0), cheaper unchanged batches (N3DS_STATE_SHARE, N3DS_RETAIN_SEQ, N3DS_EVENT_REUSE=0, N3DS_NET_CAP=32 old); RC92 v328: indoor mist in one small layer (N3DS_MIST_LAYER=0 old), one-pass clouds and island water, small scratch clears, glow layer only where glows are, real shadows in fewer and smaller passes (N3DS_SHADOW_FILL=0 old), alpha-0 draws left out (N3DS_ZERO_ALPHA=0), no sky painted behind the sea (N3DS_SEA_COVER=0), changing geometry decoded into kept buffers (N3DS_RETAIN_DYN=0), no draw refused for a texture still converting (N3DS_TEX_PREVIEW=0), 664 KB more VRAM at 800px and the HUD layer returns (N3DS_VRAM_TIGHT=0, N3DS_HUD_RETURN=0), partial repacks (N3DS_REPACK_PART=0), crisper stars at 800px (N3DS_STAR_CRISP=0), [wall] lines when a large surface goes missing or black (N3DS_WALL_WATCH=0); RC91 v327: frame overlap real and on (Settings > Advanced; queue entries wait on the side, N3DS_FRAME_OVERLAP=0 old), 800px frame end without a GPU wait, last list sent before the pacing sleep; half-size sky and clouds at 800px inside the scratch's memory; frame clear by memory fill (N3DS_HW_CLEAR=0 old); consumed draw events destroyed by the decoder core (N3DS_LAZY_POP=0 old); audio rests between blocks (N3DS_AUDIO_BREATH_US); HUD layer drawn only where the HUD is (N3DS_HUD_BOXES=0 old), shapes matched without looking at every primitive (N3DS_SHAPE_PART=0 old), steady pacing catches up after a slightly late frame; photo mode (hold SELECT); interface in 11 languages (ui_language); translated game text: accents, number words, Ukrainian and Brazilian Portuguese packs; new Settings, catalog and prompts; HUD kept on screen; RC90 v326: runs of draws that differ only in matrices (characters, shadow images, buildings) joined into one, their corners moved on the CPU (N3DS_POSE_RUN=0 old, 2 shadows only); HUD check reads uniforms in place; hw6 PGO retrained; RC89 v325: old profiling switches on the card ignored; textures over the budget shown from a quick conversion at once (N3DS_TEX_QUICK_MS), images whose memory moved on keep their last picture (N3DS_TEX_RACE); mod packs not walked at start when the folder list is unchanged; WWHD HUD: R and ZR art on the right buttons, R prompt back; D-pad moves on the sea chart and dungeon map instead of closing them, one step a press in every menu; a needed mod scan rests between reads; lava blobs ten to a primitive (N3DS_MAGMA_BATCH=0 old), texture matrix by pose (N3DS_TEX_PALETTE), runs of one shape grouped (N3DS_REPEAT_RUNS); RC88 v324: texture verification with 32-bit lanes, constant colours without floorf (exact); shader switches paste recorded command words (citro3d progwords.c, same words, N3DS_PROG_WORDS=0 old, 2 verify); RC87 v323: built-in answers for 948 materials (found on a PC): no material search on the render core, none cut by the time limit and kept wrong on the SD card; ww_bundle*.bin not read any more; RC86 v322: materials: every J3D material of the disc checked against the renderer (tools/mataudit); the ones that fell back to first texture times vertex colour have hand-checked programs (matprog.cpp); RC85 v321: Wind God's Aria stone (Gale Isle) and Puppet Ganon's floor water drawn through the sky list keep that frame's sky at full resolution (with Sky resolution Half the stone vanished and the entrance looked open); RC84 v320: Ice Ring Isle wind wall: hand-checked combiner program (matprog.cpp; was red-brown first-texture-times-vertex-colour fallback); N3DS_SKIP_GROUP diag, ev-dump TEV detail; RC83 v319: Settings: engine switches, experiments and Texture source hidden (Advanced = Prepare game + Logging); RC82 v318: Stereo 3D removed (row hidden, setting ignored, never turns on) until its console crash is fixed; RC81 v317: Settings labels: no bare On/Off on shown rows, rows renamed Sky resolution, Particle amount, Sea surface detail, Shadow quality, Skip offscreen meshes; RC80 v316: particle atlas: images whose coordinates run past the edge (sea spray, GX_CLAMP) get a replicated-edge border in steps of 4 texels (N3DS_FX_ATLAS_PAD=0 old), images kept as drawn for the atlas build (between frames the spray read differently: atlas never built for ~1600 frames), atlases convert without lossy formats (clouds were up to 9 levels off); sea particle events ~30 -> ~6 a frame, atlas on == off byte-identical (sea, Dragon Roost, Outset); N3DS_FX_UV_DUMP=1 diag; RC79 v315: frame overlap (citro3d renderqueue.c, default off): C3D_FrameBegin does not wait for the GPU, the frame records into a second command buffer and draw arena and the old wait happens at its first hand-off (wrapped gxCmdQueueAdd, split, kick, frame end); geometry frees wait 3 frames while on; N3DS_FRAME_OVERLAP=1 on / 2 test (every frame deferred) / performance.ini frame_overlap=1; A/B knob overlap_on; [overlap] lines; HUD layer tail memo (N3DS_HUD_TAIL_MEMO=0 old); RC78 v314: Settings > Graphics > Sea surface: Light draws the sea grid at every other line (33x33, default Full; N3DS_SEA_LIGHT=0/1 overrides; emulator ~10%% of the grid vertices sent instead of ~36%%); N3DS_EV_DUMP=<frame> N3DS_EV_DUMP_GROUP=<group> renderer diag; N3DS_LINK_CPU_SKIN=1 experiment (CPU-skinned Link, measured no gain, off); RC77 v313: sea grid culling: only the chunks of each sea grid row inside the camera's (widened) side planes are sent, ~35%% of the 8446 vertices at sea, exact (N3DS_SEA_CULL=0 old; [sea] grid cull line every 600 frames); N3DS_SEA_SKIP=1 cost test; N3DS_MISS_DUMP_GROUP=<group> renderer diag; RC76 v312: first-seen textures converted at once only while the scene is busy (event, fade, first 60 frames of a stage or room; d_s_play n3dsSceneBusy), else within N3DS_TEX_FILL_PLAY_MS (default 4 ms) and the rest on the worker: console RC74 combat hitches 66-217 ms; [tex-async] scene busy; RC75 v311: menus wait one frame per pass (Get mods and Settings key repeat counted spinning passes: held d-pad scrolled far too fast on the console); RC74 v310: 3DSR removed from the code (upscale_3ds.h gone; an old upscale400 key in performance.ini is ignored and dropped on the next save); RC73 v309: 22 more mods in Settings > Get mods (14 characters incl. Sora, Wolf Link, Midna, Malon & Romani; N64 OoT and MM HUDs; gender-neutral text; Pirate Zelda) and an Other tab for packs that are not a character, HUD or text (N3DS_SETTINGS_TEST=getmodsN opens tab N); RC72 v308: Stereo 3D (Settings > Display, default off, 400px): the right eye made on the GPU from the left eye's picture and depth in ~15 shifted passes, HUD on the screen plane via stencil marks (stereo_3ds.h; N3DS_STEREO_PX/CONV/NEAR, N3DS_STEREO_ALPHA, debug 1-4 with diagnostics); stars drawn as soft 2-pixel splats (console: 1-pixel squares became jittering 1x2 lines; N3DS_STAR_SOFT=0 old); sleep / wake logged; COS_TIME_HOUR test clock; RC71 v307: Picto Box photos kept are also saved as .bmp in 3ds/ww3ds/pictographs (Settings > Gameplay Save photos, default on; background writer); shader warm-up lists read and written on the SD card by the background writer, not the renderer (console: ~1 s stall at title and file select); RC70 v306: Settings > Gameplay button remapping (A B X Y L R ZL ZR rows, on top of buttons.ini), Quick save on SELECT (default on), tapping the bottom-screen map = Map button; RC69 v305: effect textures (common + area particle resources) shown to the renderer a few per frame after loading so the first hit spark / flash / smoke does not stutter (N3DS_FX_WARM=0 off); N3DS_NATIVE_SPANS=1 J3D packet measurement; RC68 v304: Earth Temple doors (door12) heap estimate fits the 3DS (no failed first attempt); RC67 v303: black / flickering walls and floors: a texture the producer vouched for by hash but the verify pass had just retired is revived instead of converting live memory the game is rewriting (N3DS_TEX_HINT_REVIVE=0 old; [tex-async] hint revives), N3DS_TEX_STALE_DIAG=1 lists stale textures; RC66 v302: poison mist batching OFF by default (it lost the mist colour on the 3DS; N3DS_POISON_BATCH=1 on), N3DS_POISON_NOZ=1 test; texture cache: dropping retired textures forgets this frame's validated entries (black / flickering objects under memory pressure); RC65 v301: live map kept when unchanged (N3DS_ROUTE_SKIP=0 off), one-argument actor lookups through the ID table, flower batching opt-in N3DS_FLOWER_BATCH=1; RC64 v300: Settings > Graphics > Sky: Half res draws the sky dome and far cloud layers into a 128x256 layer and stretches it (default Full; env N3DS_SKY_HALF=0/1 overrides); Settings > Graphics > Preset: Original / Faster / Fastest set the seven speed trade-off rows at once (not resolution or pacing); Link texture animations: a cutscene resource of the wrong type is refused and the current animation kept (heap corruption on late-stage boots); RC63 v299: HUD and repeated draws merged: a draw joins the previous one when every state register changed since holds its old value again (N3DS_NET_APPEND=0 old), a palette load identical to the last one is skipped (N3DS_TLUT_SKIP=0 old), HUD pictures pre-transformed on the CPU with one shared matrix (N3DS_J2D_PRETRANSFORM=0 old); emulator renderer draws -10..13%%, pause menu pixel-identical; actor heap estimates that are too small fail softly as on the GameCube (Cabana puzzle crash fixed), OOM line names the heap and is flushed; RC62 v298: trees (dWood) in batches of 5-10 through the ten matrix slots, exact (Forbidden Woods decoder batches 54 -> 6; N3DS_WOOD_BATCH=0 old); RC61 v297: fewer GX draws: Dragon Roost volcanic ash one draw per colour run instead of 8 per flake (~1950 -> ~150 filter draws a frame, exact; N3DS_KAZANBAI_BATCH=0 old), snow one GX_QUADS list per call (N3DS_SNOW_BATCH=0 old), round shadow batches one triangle list (N3DS_SHADOW_TRILIST=0 old); RC60 v296: per-area shader lists for all areas bundled (first visits warmed; N3DS_SHADER_BUNDLE=0 off); Resume where saved (Settings > Gameplay, default off); crash.txt crash report (N3DS_CRASH_HANDLER=0 off); RC59 v295: animation keyframe lookup remembers each curve's last segment (exact: 0 of 524k lookups differ from the bisect; N3DS_ANIM_MEMO=0 old, =2 verify); render loop next-event prefetch as A/B knob prefetch_on (default off, N3DS_EV_PREFETCH=1 on; console only); RC58 v294: Earth Temple poison mist movement: loop invariants (camera direction, drift, wind list) computed once a frame, exact (emulator room 9 poison_move 19%% -> 7%% of the game thread; N3DS_POISON_FAST=0 old, =2 verify); RC57 v293: game source recovered (WWHD ZR label + hidden R prompt and Effects Lighter everywhere were missing from RC55/RC56 builds); Earth Temple poison mist drawn as one batch (N3DS_POISON_BATCH=0 off, =2 red test); collision block bounds kept in registers; RC56 v292: Settings: every choice explains itself (what it does, faster or original look), Resolution is 400px or 800px (3DSR removed); Prepare game checks free thread slots and tries cores 3,2,0 (console RC55 could not start: all 32 slots used), compile and texture workers no longer try core 1 (each refusal cost a slot), first-seen textures with no stand-in converted at once within 20 ms a frame (N3DS_TEX_FILL_MS, Earth Temple vanishing); on RC55 v291: bottom screen even grid (map card 4..204 x 3..203, column 209..316) + Wind Waker bar under the map (tap = conduct); on RC54 v290: Settings > Advanced > Prepare game (one-time pass over every disc texture, fills the texture format memo texfmt.bin; prepared.txt); texfmt memo flat sorted lookup, 2 MB load limit; RC53: round shadows batched up to 10 per draw when their screen areas do not overlap (exact; env N3DS_SHADOW_BATCH=0 off); per-area shader warm-up during the load fade (cache/shaders/<stage>.txt; N3DS_SHADER_WARM=0 off); save indicator on the Settings pill (N3DS_SAVE_INDICATOR=0 off); [hitch] shader assembly ms; RC52 v288: effects: consecutive particle draws that differ only in their small texture drawn as one through a texture atlas (exact; A/B knob atlas_off, env N3DS_FX_ATLAS=0 off), Settings > Graphics > Effects: Lighter = half the particles everywhere (default Full); RC51 v287: stutter work: texture format decisions remembered across boots (texfmt.bin, title and first visits convert ~40%% faster), saves and backups written in 16 KB pieces that let disc reads go first, backup 1.5 s after the save at low priority, [hitch] lines name the cause of a long frame; RC50 v286: replay exact-miss memo (lava/cave colour-animated instances no longer rescan the whole bucket per draw, A/B memo_off), small-block allocator grows to 160 spans while 16 MiB of heap room remains (console: 1-2.4k locked mallocs a frame once the 96 spans filled), hw6 PGO retrained incl. Cave01, Logging switch in Settings > Advanced (default off: no log file, no stats text, no heap walks); RC49 v285: event reaper on core 0, DSP mail ring without clock calls, A/B shader_resident + reaper_off; RC48 RC47 texture stand-ins, RC46 pacing knobs, RC45 3DSR off)\n");
+   {   // (Claude v148z) the file select formats save times with this (v148y and older: libstdc++ tz database -> data abort on the console)
+     struct CalT { int sec, min, hour, mday, mon, year, wday, yday, msec, usec; } t{};
+     OSTicksToCalendarTime(OSGetTime(), &t);
+@@ -472,7 +472,7 @@
+   }
+   setenv("COS_DISC", discPath, 0);
+   n3dsRaStart();   // (Claude RC94) RetroAchievements: reads its .ini; a thread only when switched on
+-  setenv("COS_PERF_LOG", "0", 0);
++  setenv("COS_PERF_LOG", "0", 0); n3ds_prof::readEnabled();   // N3DS_PROF_GAME (prof_game.h)
+   setenv("COS_FPS60", "0", 0);
+   mkdir(N3DS_ROOT "/user", 0777);
+   for (const char* gci : {N3DS_ROOT "/user/USA/Card A/01-GZLE-gczelda.gci", N3DS_ROOT "/user/USA/Card B/01-GZLE-gczelda.gci"})   // (Claude RC100)
+diff -ruN a/n3ds/src/origin_prof_3ds.cpp b/n3ds/src/origin_prof_3ds.cpp
+--- a/n3ds/src/origin_prof_3ds.cpp	2026-12-24 22:22:27.828693692 +0000
++++ b/n3ds/src/origin_prof_3ds.cpp	2026-12-24 22:22:28.113380730 +0000
+@@ -3,7 +3,6 @@
+ // Off (one call through) unless the env switch is set; meaningful with fifo_thread=0 (inline processing).
+ #include "fifo.hpp"
+ #include <cstdint>
+-extern "C" int n3dsOriginProfOn(void);
+ extern "C" void n3dsSetGxOrigin(int);
+ extern "C" void __real_GXCallDisplayList(const void* data, uint32_t nbytes);
+ // (Claude v92) N3DS_DL_CENSUS=1 diagnostic: while gpu_3ds.cpp has the census open (frames 600..700), every display list called is counted by its
+@@ -65,16 +64,17 @@
+   if(k<0&&g_nGroups<40){k=g_nGroups++;g_groups[k]={name,0,0,0};}
+   g_cur=k;
+ }
++// The diagnostics are out of line: these two wrappers run for every draw and every display list of a tick.
++static void __attribute__((noinline, cold)) beginCallerCount(const void* ra, unsigned short nVerts) {
++  unsigned k = unsigned(reinterpret_cast<uintptr_t>(ra) >> 2) & 1023;
++  for (unsigned probe = 0; probe < 1024; probe++, k = (k + 1) & 1023) {
++    if (g_bc[k].calls == 0) { g_bc[k] = {ra, 1, nVerts}; break; }
++    if (g_bc[k].ra == ra) { g_bc[k].calls++; g_bc[k].verts += nVerts; break; }
++  }
++}
+ extern "C" void __wrap_GXBegin(int primitive, int vtxFmt, unsigned short nVerts) {
+   g_cBegins++;
+-  if (g_n3dsDlCensusOpen) {
+-    const void* ra = __builtin_return_address(0);
+-    unsigned k = unsigned(reinterpret_cast<uintptr_t>(ra) >> 2) & 1023;
+-    for (unsigned probe = 0; probe < 1024; probe++, k = (k + 1) & 1023) {
+-      if (g_bc[k].calls == 0) { g_bc[k] = {ra, 1, nVerts}; break; }
+-      if (g_bc[k].ra == ra) { g_bc[k].calls++; g_bc[k].verts += nVerts; break; }
+-    }
+-  }
++  if (__builtin_expect(g_n3dsDlCensusOpen, 0)) beginCallerCount(__builtin_return_address(0), nVerts);
+   __real_GXBegin(primitive, vtxFmt, nVerts);
+ }
+ extern "C" void n3dsDlCensusWrite(const char* path) {
+@@ -86,16 +86,21 @@
+     std::fprintf(f, "# overflow %u\n", g_dlOverflow); std::fclose(f);
+   }
+ }
+-extern "C" void __wrap_GXCallDisplayList(const void* data, uint32_t nbytes) {
+-  g_cDls++;g_cDlBytes+=nbytes;
+-  if (g_n3dsDlCensusOpen) { dlCensusCount(data, nbytes); dlCallerCount(__builtin_return_address(0), nbytes); }
+-  if (!n3dsOriginProfOn()) { __real_GXCallDisplayList(data, nbytes); return; }
++extern bool g_gxOriginProf;   // hw6 gxfifo.cpp; N3DS_PROF_ORIGIN
++static void __attribute__((noinline, cold)) callListDiag(const void* data, uint32_t nbytes, const void* ra) {
++  if (g_n3dsDlCensusOpen) { dlCensusCount(data, nbytes); dlCallerCount(ra, nbytes); }
++  if (!g_gxOriginProf) { __real_GXCallDisplayList(data, nbytes); return; }
+   aurora::gx::fifo::drain();
+   n3dsSetGxOrigin(1);
+   __real_GXCallDisplayList(data, nbytes);
+   aurora::gx::fifo::drain();
+   n3dsSetGxOrigin(0);
+ }
++extern "C" void __wrap_GXCallDisplayList(const void* data, uint32_t nbytes) {
++  g_cDls++;g_cDlBytes+=nbytes;
++  if (__builtin_expect(g_n3dsDlCensusOpen | g_gxOriginProf, 0)) { callListDiag(data, nbytes, __builtin_return_address(0)); return; }
++  __real_GXCallDisplayList(data, nbytes);
++}
+ 
+ // (Claude) N3DS_PROF_WAIT=1 diagnostic: time the calling thread spends inside fifo::drain() / fifo::sync() (linked with --wrap; calls from
+ // other files only). Read and cleared by aurora_3ds.cpp's [game-wait] line.
+diff -ruN a/n3ds/src/prof_game.cpp b/n3ds/src/prof_game.cpp
+--- a/n3ds/src/prof_game.cpp	2026-12-24 22:22:27.828893092 +0000
++++ b/n3ds/src/prof_game.cpp	2026-12-24 22:22:28.118439435 +0000
+@@ -119,12 +119,12 @@
+   procSampled = 0;
+ }
+ ProcScope*& ProcScope::top() { static ProcScope* t = nullptr; return t; }
+-bool enabled() {
+-  static const bool on = [] {
++bool g_enabled = false; void readEnabled() {   // main_3ds.cpp, once the env files are read
++  g_enabled = [] {
+     const char* value = std::getenv("N3DS_PROF_GAME");
+     return value && !std::strcmp(value, "1");
+   }();
+-  return on;
++  return;
+ }
+ uint64_t begin(Phase phase) {
+   ++samples[phase].depth;
