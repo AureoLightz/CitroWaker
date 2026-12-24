@@ -23,10 +23,18 @@
   <a href="https://github.com/AureoLightz/CitroWaker/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/AureoLightz/CitroWaker?include_prereleases&label=release&color=3a7d8c"></a>
 </p>
 
-> **Playable preview for New Nintendo 3DS.** Download the [1.0.2 stable release](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) or try [1.0.3 Beta 1](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.3-beta1). In the newest New 3DS test sessions (December 2026), sailing the Great Sea ran at **about 18–21 FPS** (14–30) and the Tower of the Gods at **about 20–28 FPS** (14–30), at **93–101% game speed** with clean audio. 30 FPS at full speed everywhere is the goal and not reached yet. Full-game completion remains unverified. Keep backups of `/3ds/ww3ds/user/`.
+> **CitroWaker 2.0 is out.** Download the [latest release](https://github.com/AureoLightz/CitroWaker/releases/latest). Two 2.0 test builds measured **23–30 FPS** in tested areas at 400 px with Hold 30 FPS enabled, with dips to around **17 FPS** while moving the camera at Dragon Roost Island. This is not a locked 30 FPS. Full-game completion remains unverified. Keep backups of `/3ds/ww3ds/user/`.
+
+## What's new in 2.0
+
+- Live bottom-screen map and touch item controls.
+- Photo mode and boss rush.
+- Swift Sail and over 90 optional mods.
+- Experimental stereoscopic 3D, with a substantial performance cost.
+- Improved performance compared with 1.0.
 
 ## The project
-*AI DISCLAIMER* Codex and Claude Code were used for a solid chunk of this, as a college student i literally do not have the time to do it all alone.
+*AI DISCLAIMER* Most of the code was written with AI tools, including Codex and Claude Code. I test on real hardware, but I haven't tested the entire game yet.
 
 CitroWaker brings Wind Waker's native game code to the **New Nintendo 3DS, New 3DS XL and New 2DS XL**. Built on the community decompilation, SwitchWaker and Aurora, it translates the game's GameCube graphics commands for the handheld's PICA GPU.
 
@@ -54,7 +62,7 @@ The goal is the original adventure with controls and presentation that belong on
 <td width="50%" align="center">
 <img src="assets/dungeon-map.png" alt="The Tower of the Gods dungeon map in CitroWaker, showing the current room on the first floor" width="100%"><br>
 <strong>Dungeon maps</strong><br>
-<sub>Room layouts on the pause-menu map (fixed in development builds after 1.0.3 Beta 1).</sub>
+<sub>Room layouts on the pause-menu map.</sub>
 </td>
 </tr>
 </table>
@@ -102,7 +110,7 @@ The original 3DS and 2DS are not supported. Wrong-region, later-revision, trimme
 <td width="50%" align="center">
 <img src="assets/bottom-livemap.png" alt="CitroWaker bottom screen in the Tower of the Gods: the dungeon's live map in a parchment frame next to the touch buttons" width="100%"><br>
 <strong>Live map</strong><br>
-<sub>The game's minimap on the bottom screen: islands at sea, rooms in dungeons. It fades to black in cutscenes. (New bottom-screen design in development builds after 1.0.3 Beta 1.)</sub>
+<sub>The game's minimap on the bottom screen: islands at sea, rooms in dungeons. It fades to black in cutscenes.</sub>
 </td>
 </tr>
 </table>
@@ -115,18 +123,17 @@ Buttons follow the game's own HUD: usable when the game allows the action, greye
 | :--- | :--- |
 | **Game & audio** | Boots and reaches gameplay on real New 3DS; sound and physical controls run. |
 | **Graphics** | Custom GX-to-PICA renderer. Effects the 3DS GPU cannot draw in one pass (Jabun's cave walls, dungeon-map rooms) are rebuilt in several passes. A few console-only faults are still under investigation, including textures briefly vanishing in the Tower of the Gods on one recent test build. |
-| **Performance** | About 18–28 FPS on a New 3DS in the areas measured in December, at or near 100% game speed. The game, the GameCube command decoder and the renderer each run on their own CPU core; in busy scenes each of them still needs more than the 33.3 ms a 30 FPS frame allows. See the [console measurements](docs/PERFORMANCE.md). |
+| **Performance** | 23–30 FPS in measured 2.0 test scenes (400 px, Hold 30 FPS enabled), with dips to around 17 FPS at Dragon Roost Island during camera movement. Performance varies by scene. [Performance documentation](docs/PERFORMANCE.md). |
 | **Saving** | SD-backed memory cards; the settings menu now saves on hardware. Keep backups of `/3ds/ww3ds/user/`. |
 | **Touch & QoL** | Bottom-screen item buttons with icons, two touch item slots (I / II) and the live map; 3DS button prompts (ZR in place of Z); gyro aiming (on by default) and a Gameplay settings tab for sailing speed and QoL options. |
-| **Updates** | *Settings › Advanced*: press X to check GitHub for a newer release (pre-releases included); press X again to download it to `ww3ds/updates`, checksum-verified, ready to install with FBI. Development builds after 1.0.3 Beta 1 only; earlier builds compare against the stable release only. |
-| **Release** | [1.0.2](https://github.com/AureoLightz/CitroWaker/releases/tag/v1.0.2) includes both installers, a CIA, checksums and a source archive. |
+| **Updates** | *Settings › Advanced*: press X to check GitHub for a newer release (pre-releases included); press X again to download it to `ww3ds/updates`, checksum-verified, ready to install with FBI. |
+| **Release** | [CitroWaker 2.0 / latest release](https://github.com/AureoLightz/CitroWaker/releases/latest). |
 
 ### Current development
 
 - **Target:** 30 presented FPS at 100% game speed on a New 3DS, every frame rendered and every effect kept. No frame skipping.
-- **Game speed and audio:** cutscenes and gameplay now hold 93–101% game speed in the measured areas, with no audio underruns.
-- **Renderer:** draws whose geometry changes every frame (water, effects, animated meshes) now reuse their prepared GPU state, rather than being rebuilt for each frame. The GPU command queue keeps more work in flight so the GPU waits less.
-- **Next:** the decoder and renderer cores in the Great Sea and dungeon halls, where frames still take 40–80 ms on the busiest core.
+- **Performance:** continue reducing slowdowns in demanding scenes.
+- **Compatibility:** test more of the adventure on real hardware and address remaining rendering and gameplay issues.
 
 ## Source and tools
 
