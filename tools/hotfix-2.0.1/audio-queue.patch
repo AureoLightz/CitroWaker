@@ -1,0 +1,18 @@
+--- a/SwitchWaker/game/src/JSystem/JAudio/JASAudioThread.cpp
++++ b/SwitchWaker/game/src/JSystem/JAudio/JASAudioThread.cpp
+@@ -57,6 +57,15 @@
+     first = 0;
+     Kernel::probeStart(4, "UPDATE-DAC");
+     if (sAudioprocMQInit) {
++#if TARGET_PC
++        // Keep room for syncDSP's message. At most one is outstanding, but if it finds the queue full it
++        // is lost for good: snIntCount never reaches 0, no DSP frame is started again, and all sound stays
++        // dead until the game is restarted. A dropped DAC message only repeats a block. Both senders run
++        // under the OS lock, so the count cannot change between this test and the send.
++        if (sAudioprocMQ.usedCount >= sAudioprocMQ.msgCount - 2) {
++            return;
++        }
++#endif
+         OSSendMessage(&sAudioprocMQ, NULL, OS_MESSAGE_NOBLOCK);
+     }
+ }
