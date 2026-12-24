@@ -1,3 +1,160 @@
+--- a/SwitchWaker/game/src/JSystem/JAudio/JAIStreamMgr.cpp
++++ b/SwitchWaker/game/src/JSystem/JAudio/JAIStreamMgr.cpp
+@@ -665,15 +665,31 @@
+ 
+ /* 8029D1C8-8029D1E8       .text __LoadFin__Q27JAInter9StreamLibFlP11DVDFileInfo */
+ void JAInter::StreamLib::__LoadFin(s32, DVDFileInfo*) {
++#if TARGET_PC
++    // DvdLoadFlag last: the audio thread runs beside this one (one core on the console). With the flag clear it
++    // may start the next stream at once, and a late "2" would mark that stream's unfinished read as done.
++    if (adpcmbuf_state != 3) {
++        adpcmbuf_state = 2;
++    }
++    __atomic_store_n(&DvdLoadFlag, 0, __ATOMIC_RELEASE);
++#else
+     DvdLoadFlag = 0;
+     if (adpcmbuf_state == 3) {
+         return;
+     }
+     adpcmbuf_state = 2;
++#endif
+ }
+ 
+ /* 8029D1E8-8029D328       .text LoadADPCM__Q27JAInter9StreamLibFv */
+ void JAInter::StreamLib::LoadADPCM() {
++#if TARGET_PC
++    // __LoadFin has marked the last read done but not yet cleared the flag: its late clear would hide the read
++    // started here, and the buffer could be given back while the disc still writes to it. callBack asks again next subframe.
++    if (__atomic_load_n(&DvdLoadFlag, __ATOMIC_ACQUIRE) != 0) {
++        return;
++    }
++#endif
+     if (adpcmbuf_state == 0) {
+         switch (header.field_0xa) {
+         case 2:
+@@ -696,8 +712,15 @@
+             }
+         }
+         adpcmbuf_state = 1;
++#if TARGET_PC
++        // Set before the read starts: the DVD thread can finish it (__LoadFin clears the flag) before this
++        // thread runs again, and a flag left at 1 after a stream's last read blocks every later stream.
++        DvdLoadFlag = 1;
++        DVDReadAsyncPrio(&finfo, adpcm_buffer, loadsize, adpcm_loadpoint, __LoadFin, 2);
++#else
+         DVDReadAsyncPrio(&finfo, adpcm_buffer, loadsize, adpcm_loadpoint, __LoadFin, 2);
+         DvdLoadFlag = 1;
++#endif
+         adpcm_loadpoint += loadsize;
+         adpcm_remain = adpcm_remain < loadsize ? 0 : adpcm_remain - loadsize;
+     }
+@@ -722,7 +745,16 @@
+ }
+ 
+ /* 8029D358-8029D368       .text stop__Q27JAInter9StreamLibFv */
++#if TARGET_PC
++// stop() ran after the last start(). __start (audio thread) clears stopflag; a stop that came before it, e.g. while the
++// audio thread was held up, was lost: the stream was prepared for nobody and never gave its buffer back, and the
++// next scene load (d_s_play.cpp phase_00) waited for that buffer for ever.
++static int sStopSinceStart = 0;
++#endif
+ void JAInter::StreamLib::stop() {
++#if TARGET_PC
++    __atomic_store_n(&sStopSinceStart, 1, __ATOMIC_SEQ_CST);
++#endif
+     stopflag = true;
+     stopflag2 = true;
+ }
+@@ -788,6 +820,24 @@
+ 
+ /* 8029D4C0-8029D560       .text start__Q27JAInter9StreamLibFPcUlPv */
+ void JAInter::StreamLib::start(char* param_1, u32 param_2, void* param_3) {
++#if TARGET_PC
++    if (param_3) {
++        // The audio thread takes the request in __start, under the same lock. A request it has not taken yet is
++        // replaced (it was kept, so the new sound got the old, already stopped music).
++        BOOL enable = OSDisableInterrupts();
++        strcpy(Filename, param_1);
++        Mode = param_2;
++        Head = param_3;
++        __atomic_store_n(&sStopSinceStart, 0, __ATOMIC_SEQ_CST);
++        if (!startInitFlag) {
++            startInitFlag++;
++            prepareflag = 0;
++            JASystem::Kernel::registerDspCallback(callBack, NULL);
++        }
++        OSRestoreInterrupts(enable);
++        return;
++    }
++#endif
+     if (!startInitFlag) {
+         strcpy(Filename, param_1);
+         Mode = param_2;
+@@ -806,7 +856,20 @@
+ 
+ /* 8029D560-8029D7C0       .text __start__Q27JAInter9StreamLibFv */
+ void JAInter::StreamLib::__start() {
++#if TARGET_PC
++    char name[sizeof(Filename)];
++    BOOL enable = OSDisableInterrupts();
++    startInitFlag = 0;
++    memcpy(name, Filename, sizeof(name));
++    u32 mode = Mode;
++    void* head = Head;
++    OSRestoreInterrupts(enable);
++#define Filename name
++#define Mode mode
++#define Head head
++#else
+     startInitFlag = 0;
++#endif
+     if (bufferMode == 1) {
+         if (!allocFlag && allocCallback) {
+             allocCallback();
+@@ -842,6 +905,15 @@
+     }
+     stopflag = false;
+     stopflag2 = false;
++#if TARGET_PC
++#undef Filename
++#undef Mode
++#undef Head
++    if (__atomic_load_n(&sStopSinceStart, __ATOMIC_SEQ_CST)) {
++        stopflag = true;
++        stopflag2 = true;
++    }
++#endif
+     playflag2 = 0;
+     outvolume = 1.0f;
+     outpitch = 1.0f;
+@@ -912,9 +984,27 @@
+     if (!assign_ch[0] || !assign_ch[1]) {
+         JUTAssertion::setWarningMessage_f(JUTAssertion::getSDevice(), __FILE__, DEMO_SELECT(1395, 1403), "%s",
+             "JAIStream::callBack チャンネルが確保できないor無くなった！\n");
++#if TARGET_PC
++        // All 64 channels are in use. Ending here kept the stream buffer (and one channel) for good, and the next
++        // scene load waited for it for ever. Try again next subframe; if the stream was stopped, end it properly.
++        for (u32 i = 0; i < 2; i++) {
++            if (assign_ch[i]) {
++                TDSPChannel::free(assign_ch[i], (uintptr_t)&assign_ch[i]);
++                assign_ch[i] = NULL;
++            }
++        }
++        if (!stopflag || adpcmbuf_state == 1) {
++            return 0;
++        }
++#endif
+         sync(-1);
+         playflag = 0;
+         playflag2 = 2;
++#if TARGET_PC
++        if (bufferMode == 1 && deallocCallback) {
++            deallocCallback();
++        }
++#endif
+         return -1;
+     }
+     static int oldstat = 0;
 --- a/SwitchWaker/game/src/JSystem/JAudio/JASAudioThread.cpp
 +++ b/SwitchWaker/game/src/JSystem/JAudio/JASAudioThread.cpp
 @@ -57,6 +57,15 @@
@@ -16,32 +173,172 @@
          OSSendMessage(&sAudioprocMQ, NULL, OS_MESSAGE_NOBLOCK);
      }
  }
---- a/SwitchWaker/game/src/JSystem/JAudio/JAIStreamMgr.cpp
-+++ b/SwitchWaker/game/src/JSystem/JAudio/JAIStreamMgr.cpp
-@@ -696,8 +696,15 @@
+--- a/SwitchWaker/game/src/JSystem/JAudio/JASCallback.cpp
++++ b/SwitchWaker/game/src/JSystem/JAudio/JASCallback.cpp
+@@ -6,6 +6,9 @@
+ #include "JSystem/JSystem.h" // IWYU pragma: keep
+ 
+ #include "JSystem/JAudio/JASCallback.h"
++#if TARGET_PC
++#include "JSystem/JAudio/JAIStreamMgr.h"
++#endif
+ #include "JSystem/JAudio/JASSystemHeap.h"
+ #include "JSystem/JKernel/JKRSolidHeap.h"
+ #include "JSystem/JUtility/JUTAssert.h"
+@@ -107,7 +110,18 @@
+             if (callList[i].field_0x0 && callList[i].field_0x8 == 1) {
+                 int result = callList[i].field_0x0(callList[i].field_0x4);
+                 if (result == -1) {
++#if TARGET_PC
++                    // The game thread runs at the same time here. A StreamLib::start() between the stream
++                    // callback's end and this line is refused as already registered; clearing the slot then
++                    // left startInitFlag set with no callback, and every later stream was ignored.
++                    BOOL enable = OSDisableInterrupts();
++                    if (callList[i].field_0x0 != JAInter::StreamLib::callBack || !JAInter::StreamLib::startInitFlag) {
++                        callList[i].field_0x0 = NULL;
++                    }
++                    OSRestoreInterrupts(enable);
++#else
+                     callList[i].field_0x0 = NULL;
++#endif
+                 }
              }
          }
-         adpcmbuf_state = 1;
-+#if TARGET_PC
-+        // Set before the read starts: the DVD thread can finish it (__LoadFin clears the flag) before this
-+        // thread runs again, and a flag left at 1 after a stream's last read blocks every later stream.
-+        DvdLoadFlag = 1;
-+        DVDReadAsyncPrio(&finfo, adpcm_buffer, loadsize, adpcm_loadpoint, __LoadFin, 2);
-+#else
-         DVDReadAsyncPrio(&finfo, adpcm_buffer, loadsize, adpcm_loadpoint, __LoadFin, 2);
-         DvdLoadFlag = 1;
+--- a/SwitchWaker/game/src/m_Do/m_Do_audio.cpp
++++ b/SwitchWaker/game/src/m_Do/m_Do_audio.cpp
+@@ -44,8 +44,38 @@
+ void* mDoAud_StreamBufferPointer;
+ 
+ /* 80006DC0-80006DD4       .text mDoAud_isUsedHeapForStreamBuffer__Fv */
++#ifdef __3DS__
++extern "C" void n3dsLog(const char* fmt, ...);
 +#endif
-         adpcm_loadpoint += loadsize;
-         adpcm_remain = adpcm_remain < loadsize ? 0 : adpcm_remain - loadsize;
+ BOOL mDoAud_isUsedHeapForStreamBuffer() {
++#if TARGET_PC
++    // Asked every frame by a scene that waits to load. Only the audio thread gives the buffer back; if it does not
++    // (sound engine stopped), go on without that memory instead of a frozen game. Normal waits are well under a second.
++    static OSTime since = 0, last = 0;
++    static bool told = false;
++    if (mDoAud_StreamBufferPointer == NULL) {
++        since = 0;
++        told = false;
++        return FALSE;
++    }
++    const OSTime now = OSGetTime();
++    if (since == 0 || now - last > OSSecondsToTicks((OSTime)2)) {
++        since = now;
++    }
++    last = now;
++    if (!told && now - since < OSSecondsToTicks((OSTime)15)) {
++        return TRUE;
++    }
++#ifdef __3DS__
++    if (!told) {
++        n3dsLog("[hang-audio] stream buffer not returned in 15 s: loading goes on without it\n");
++    }
++#endif
++    told = true;
++    return FALSE;
++#else
+     return mDoAud_StreamBufferPointer != NULL;
++#endif
+ }
+ 
+ u8 mDoAud_StreamBufferBlocks;
+--- a/SwitchWaker/game/src/m_Do/m_Do_graphic.cpp
++++ b/SwitchWaker/game/src/m_Do/m_Do_graphic.cpp
+@@ -1959,8 +1959,10 @@
+             PC_GPU_GROUP("alpha_model");
+             dComIfGd_drawAlphaModel(camera->view.mViewMtx);
+ #if defined(__3DS__)
+-            // (Claude RC92) the glow layer covered the whole screen in every frame, glows or not (0.5 ms of GPU at 400 px, 1 ms at 800). N3DS_GLOW_AREA=0 = old
+-            static const bool glowArea = [] { const char* v = getenv("N3DS_GLOW_AREA"); return !(v && *v == '0'); }();
++            // The glow pass also resets the whole frame's destination alpha to 0 (GXSetDstAlpha in drawAlphaBuffer). Link's eyes and eyebrows,
++            // drawn next (list P0), use that alpha as their mask. RC92 limited the pass to the glows' area, which left old alpha everywhere
++            // else, so it covers the whole screen again. N3DS_GLOW_AREA=1: only the glows' area (0.5 ms of GPU less at 400 px, 1 ms at 800).
++            static const bool glowArea = [] { const char* v = getenv("N3DS_GLOW_AREA"); return v && *v == '1'; }();
+             f32 area[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+             const int where = glowArea ? n3dsAlphaModelArea(camera->view.mViewMtx, camera->view.mProjMtx, area) : 2;
+             if (where == 0) area[0] = area[1] = area[2] = area[3] = 0.0f;
+--- a/n3ds/build.sh
++++ b/n3ds/build.sh
+@@ -266,6 +266,8 @@
+         atomic_store_release(small->state, DVD_STATE_BUSY);
+       }
+       process_command(small);
++      // under the mutex once: a waiter between its state check and its sleep missed this and slept until the large read ended
++      { std::lock_guard lk{m_mutex}; }
+       m_doneCv.notify_all();
      }
---- a/n3ds/src/release_version_3ds.h
-+++ b/n3ds/src/release_version_3ds.h
-@@ -1,4 +1,4 @@
- #pragma once
- // (Claude v206) The official release this build is, or is newest at or after (test builds between releases keep the last published tag).
- // The in-game update check offers only a release newer than this. Set it when packaging a release (RELEASE.md).
--#define CITROWAKER_RELEASE_TAG "v2.0"
-+#define CITROWAKER_RELEASE_TAG "v2.0.1"
+   }
+@@ -302,6 +304,7 @@
+ // threads for the call). -2 = not open (N3DS_DVD_DIRECT=0 or open failed): the stdio path below.
+ extern "C" int64_t n3dsDiscDirectRead(uint64_t offset, void* out, size_t len);
+ extern "C" void n3dsDiscDirectOpen(const char* path);
++extern "C" void n3dsDiscWorkerPriority(void);
+ static int64_t rawReadAt0(void* userData, uint64_t offset, void* out, size_t len) {
+   if (out != nullptr) { const int64_t d = n3dsDiscDirectRead(offset, out, len); if (d != -2) return d; }""")
+ rep("""  SDL_IOStream* io = SDL_IOFromFile(disc_path, "rb");""", """  SDL_IOStream* io = SDL_IOFromFile(disc_path, "rb");
+@@ -375,6 +378,12 @@
+     if (logReads) { n3dsLog("[dvd-read] off %llu len %u\\n", (unsigned long long)offset, unsigned(len)); }
+   }
+   return static_cast<int64_t>(total);""")
++rep("""    tracy::SetThreadName("Aurora DVD worker");
++#endif
++""", """    tracy::SetThreadName("Aurora DVD worker");
++#endif
++    n3dsDiscWorkerPriority();   // before the first lock: see gpu_3ds.cpp
++""")
+ open(sys.argv[2], 'w').write(s)
+ EOF3
+   # (Claude v169) ARAM: the host buffer is 15 MiB, not 16. ARGetSize() stays 16 MiB (the DSP masks addresses with it, JKRAram lays out its areas
+--- a/n3ds/gen/dvd_3ds.cpp
++++ b/n3ds/gen/dvd_3ds.cpp
+@@ -130,6 +130,7 @@
+ // threads for the call). -2 = not open (N3DS_DVD_DIRECT=0 or open failed): the stdio path below.
+ extern "C" int64_t n3dsDiscDirectRead(uint64_t offset, void* out, size_t len);
+ extern "C" void n3dsDiscDirectOpen(const char* path);
++extern "C" void n3dsDiscWorkerPriority(void);
+ static int64_t rawReadAt0(void* userData, uint64_t offset, void* out, size_t len) {
+   if (out != nullptr) { const int64_t d = n3dsDiscDirectRead(offset, out, len); if (d != -2) return d; }
+   auto* io = static_cast<SDL_IOStream*>(userData);
+@@ -572,6 +573,7 @@
+ #ifdef TRACY_ENABLE
+     tracy::SetThreadName("Aurora DVD worker");
+ #endif
++    n3dsDiscWorkerPriority();   // before the first lock: see gpu_3ds.cpp
+ 
+     std::unique_lock lk{m_mutex};
+     while (true) {
+@@ -635,6 +637,8 @@
+         atomic_store_release(small->state, DVD_STATE_BUSY);
+       }
+       process_command(small);
++      // under the mutex once: a waiter between its state check and its sleep missed this and slept until the large read ended
++      { std::lock_guard lk{m_mutex}; }
+       m_doneCv.notify_all();
+     }
+   }
+--- a/n3ds/src/gpu_3ds.cpp
++++ b/n3ds/src/gpu_3ds.cpp
+@@ -4042,6 +4042,17 @@
+   g_discFile = g_discFiles[0];
+   n3dsLog("[disc] direct reads on, priority during reads 0x%x, %d handles\n", g_discPrio, g_discHandles);
+ }
++// The disc worker started at 0x30, below the game thread (0x2c) on the same core, and was raised only inside an SD read. While the game kept
++// the core busy the worker could be stopped for seconds holding its queue lock, and the audio thread (core 1), which queues the next piece of
++// streamed music through that lock, stood still with it (player log: 2.4 s, then no sound). It now keeps the read priority all the time: it
++// sleeps unless there is something to read. N3DS_DVD_WORKER_RAISE=0: as before.
++extern "C" void n3dsDiscWorkerPriority(void) {
++  const char* v = std::getenv("N3DS_DVD_WORKER_RAISE");
++  s32 prio = 0;
++  if ((v && *v == '0') || g_discPrio <= 0 || R_FAILED(svcGetThreadPriority(&prio, CUR_THREAD_HANDLE)) || prio <= g_discPrio) return;
++  const Result r = svcSetThreadPriority(CUR_THREAD_HANDLE, g_discPrio);
++  n3dsLog("[disc] worker priority 0x%lx -> 0x%x: %08lx\n", (unsigned long)prio, g_discPrio, (unsigned long)r);
++}
+ extern "C" int64_t n3dsDiscDirectRead(uint64_t offset, void* out, size_t len) {
+   if (!g_discFile) return -2;
+   int pick = 0;
 --- a/n3ds/src/main_3ds.cpp
 +++ b/n3ds/src/main_3ds.cpp
 @@ -235,7 +235,7 @@
@@ -49,7 +346,7 @@
  extern "C" const char* n3dsHitchStage(void);
  extern "C" const char* n3dsSettingsTrail(void);   // (Claude RC93) gpu_3ds.cpp: how far Settings got
 -#define N3DS_BUILD_TAG "2.0"
-+#define N3DS_BUILD_TAG "2.0.1"
++#define N3DS_BUILD_TAG "2.0.2"
  extern "C" const char* n3dsBuildTag(void) { return N3DS_BUILD_TAG; }   // (Claude RC95) report_3ds.h
  namespace {
  alignas(8) uint8_t s_crashStack[0x4000];
@@ -62,3 +359,11 @@
    {   // (Claude v148z) the file select formats save times with this (v148y and older: libstdc++ tz database -> data abort on the console)
      struct CalT { int sec, min, hour, mday, mon, year, wday, yday, msec, usec; } t{};
      OSTicksToCalendarTime(OSGetTime(), &t);
+--- a/n3ds/src/release_version_3ds.h
++++ b/n3ds/src/release_version_3ds.h
+@@ -1,4 +1,4 @@
+ #pragma once
+ // (Claude v206) The official release this build is, or is newest at or after (test builds between releases keep the last published tag).
+ // The in-game update check offers only a release newer than this. Set it when packaging a release (RELEASE.md).
+-#define CITROWAKER_RELEASE_TAG "v2.0"
++#define CITROWAKER_RELEASE_TAG "v2.0.2"
