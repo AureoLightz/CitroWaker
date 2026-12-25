@@ -399,6 +399,70 @@
      if (enabled) {
          for (s32 i = 0; i < 10; i += 2) {
  #if TARGET_PC
+--- a/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DPacket.cpp
++++ b/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DPacket.cpp
+@@ -18,6 +18,11 @@
+ #include <stdlib.h>
+ #include "dolphin/gx/GX.h"
+ #include "dolphin/os/OS.h"
++#ifdef __3DS__
++extern "C" void n3dsGxCallStateList(const void* data, u32 nbytes);   // (Claude) origin_prof_3ds.cpp: GXCallDisplayList for a list without a draw
++#else
++#define n3dsGxCallStateList GXCallDisplayList
++#endif
+ 
+ /* 802DAE1C-802DAE9C       .text newDisplayList__17J3DDisplayListObjFUl */
+ J3DError J3DDisplayListObj::newDisplayList(u32 capacity) {
+@@ -81,7 +86,7 @@
+     const N3dsJ3dOfferV1 offer = {1, 3, this, mpData[0], mSize, 0, 0, 0, 0, 0};
+     if (n3ds_j3d_direct::offer(offer)) return;
+ #endif
+-    GXCallDisplayList(mpData[0], mSize);
++    n3dsGxCallStateList(mpData[0], mSize);
+ }
+ 
+ GDLObj J3DDisplayListObj::sGDLObj;
+--- a/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DShape.cpp
++++ b/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DShape.cpp
+@@ -22,6 +22,11 @@
+ #include "JSystem/J3DGraphAnimator/J3DModel.h"
+ #include "JSystem/J3DGraphAnimator/J3DModelData.h"
+ #include "JSystem/J3DGraphBase/J3DShapeDraw.h"
++#ifdef __3DS__
++extern "C" void n3dsGxCallStateList(const void* data, u32 nbytes);   // (Claude) origin_prof_3ds.cpp: GXCallDisplayList for a list without a draw
++#else
++#define n3dsGxCallStateList GXCallDisplayList
++#endif
+ 
+ #ifdef __3DS__
+ static void n3dsBoundForget(const J3DShape* s);   // (Claude RC93) below: a new shape at this address
+@@ -234,7 +239,7 @@
+ /* 802DD72C-802DD7CC       .text loadPreDrawSetting__8J3DShapeCFv */
+ void J3DShape::loadPreDrawSetting() const {
+     if (sOldVcdVatCmd != mVcdVatCmd) {
+-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
++        n3dsGxCallStateList(mVcdVatCmd, kVcdVatDLSize);
+         sOldVcdVatCmd = mVcdVatCmd;
+     }
+ 
+@@ -576,7 +581,7 @@
+ /* 802DD874-802DD9FC       .text drawFast__8J3DShapeCFv */
+ void J3DShape::drawFast() const {
+     if (sOldVcdVatCmd != mVcdVatCmd) {
+-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
++        n3dsGxCallStateList(mVcdVatCmd, kVcdVatDLSize);
+         sOldVcdVatCmd = mVcdVatCmd;
+     }
+ 
+@@ -695,7 +700,7 @@
+ /* 802DDAC8-802DDBC4       .text simpleDrawCache__8J3DShapeCFv */
+ void J3DShape::simpleDrawCache() const {
+     if (sOldVcdVatCmd != mVcdVatCmd) {
+-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
++        n3dsGxCallStateList(mVcdVatCmd, kVcdVatDLSize);
+         sOldVcdVatCmd = mVcdVatCmd;
+     }
+ 
 --- a/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DSys.cpp
 +++ b/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DSys.cpp
 @@ -482,7 +482,7 @@
@@ -1435,6 +1499,284 @@
      n3dsShowError(text3ds);
  #endif
  #if defined(__SWITCH__)
+--- a/hw6/src/gxfifo.cpp
++++ b/hw6/src/gxfifo.cpp
+@@ -1251,6 +1251,7 @@
+   // that format reads. All primitives of a J3D shape list use one format (the producer's shape lists are pure primitive streams).
+   ++shapeRefs_;
+   struct RefTag{GxFifo& f;const uint8_t* d;uint32_t s,g;RefTag(GxFifo& f,const uint8_t* dl,uint32_t size,uint32_t gen):f(f),d(f.refDl_),s(f.refSize_),g(f.refGen_){f.refDl_=dl;f.refSize_=size;f.refGen_=gen;}~RefTag(){f.refDl_=d;f.refSize_=s;f.refGen_=g;}} tag(*this,dl,size,gen);
++  { const uint8_t* tail=dl+size-16;GX_FETCH(dl,0);GX_FETCH(tail,0);dl=tail-size+16; }   // (Claude 2.0.3) both ends are read below
+   if(!shapeRefsOn_ || size<3 || shapeKey_){process(dl,size);return true;}
+   // (Claude v148d) two 32-bit lanes, a word a step (was byte-wise 64-bit FNV: ~4% of the decoder on the ARM11, which has no 64-bit multiply)
+   uint32_t h1=0x811C9DC5u,h2=0x9E3779B9u;
+@@ -1551,6 +1552,7 @@
+       if (cmd == 0x61 && bpMask_ == 0xFFFFFF) {   // a run of plain BP writes: handleBp does no more than setReg for these ids (see kBpSlow), and the mask stays
+         const uint8_t* q = p;
+         while (size_t(end - q) >= 5 && *q == 0x61) {
++          GX_FETCH(q, 96);   // (Claude 2.0.3) the stream is read once, in order, and this CPU fetches nothing ahead by itself
+           uint32_t v = rd32(q + 1), id = v >> 24, k = kBpSlow.q[id], next = 5;
+           if (k < 32) {   // most of them
+             if (!regs_.bpWritten[id]) break;   // the first write of a register counts on its own: handleBp
+@@ -1580,6 +1582,7 @@
+         continue;
+       }
+     }
++    GX_FETCH(p, 64); GX_FETCH(p, 96);   // (Claude 2.0.3) as above; a matrix load is 53 bytes
+     const uint8_t op = cmd & 0xF8;
+     auto need = [&](size_t n) { return size_t(end - p) >= n; };
+     if (cmd == 0x00) { p++; continue; }
+--- a/hw6/src/gxfifo.h
++++ b/hw6/src/gxfifo.h
+@@ -44,6 +44,13 @@
+ extern unsigned long g_deferWhy[8];
+ extern uint32_t g_deferMin;
+ extern int g_benchRepeat[9];   // benchmark-only knobs (benchreplay3ds): [8] extra fast vertex attribute decodes per draw (Claude), [0] extra c3dFinalize calls per plan, [1] extra plan resets, [2] extra packUniformsPacked, [3] extra mapFrame, [4] extra texenv encode, [5] extra compile-cache get, [6] extra buildPlanInto, [7] extra TextureCache::get per plan unit   // profiling counters (gxfifo.cpp): [0] vertex decode ticks [1] sink ticks [2] vertices [3] state decode ticks [4] draw copies ticks [5] append [8] compile-cache get [9] vertex/index pack [10] rest of fillPacket [11] plan shader+attrs [12] plan uniforms [13] plan textures [14] plan rest [15] backend arena copy
++// (Claude 2.0.3) GX_FETCH(pointer variable, offset): asks for the cache line at pointer + offset (PLD: a hint, it never faults). An asm that hands the
++// pointer through, not __builtin_prefetch: GCC counts that as a call and would drop the recorded profile (n3ds/pgo/hw6) of the function it stands in.
++#if defined(__arm__)
++#define GX_FETCH(p, off) __asm__("pld [%0, %1]" : "+r"(p) : "I"(off))
++#else
++#define GX_FETCH(p, off) __builtin_prefetch((p) + (off))
++#endif
+ namespace t2p {
+ 
+ // (Claude) Register groups of decodeState (gxstate.cpp), one bit each; a write that changes a register sets its group's bit in GxFifo.
+--- a/hw6/src/gxretain.cpp
++++ b/hw6/src/gxretain.cpp
+@@ -35,6 +35,7 @@
+ inline bool differ(const uint8_t* a, const uint8_t* b, size_t n) {
+   while (n >= 16) {
+     uint32_t x[4], y[4];
++    GX_FETCH(a, 128); GX_FETCH(b, 128);   // (Claude 2.0.3) last frame's copy was not touched since
+     std::memcpy(x, a, 16); std::memcpy(y, b, 16);
+     if ((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3])) return true;
+     a += 16; b += 16; n -= 16;
+--- a/hw6/src/vtxpack.h
++++ b/hw6/src/vtxpack.h
+@@ -21,7 +21,8 @@
+ inline bool worth(size_t vertices) { return vertices >= 128 && on(); }
+ 
+ // A joined run's triangle list never changes (PoseShape, renderer3ds.cpp): its 16-bit form is kept there and copied for the draw it belongs to.
+-struct KeptIndices { const GxDraw* draw = nullptr; const uint16_t* idx = nullptr; size_t n = 0; uint32_t top = 0; };
++// linear: idx is GPU-readable, flushed memory of its own, so a draw can name it instead of a copy (dynTry)
++struct KeptIndices { const GxDraw* draw = nullptr; const uint16_t* idx = nullptr; size_t n = 0; uint32_t top = 0; bool linear = false; };
+ inline KeptIndices g_keptIndices;   // render owner only
+ inline bool keptIndices(const GxDraw& d, uint16_t* out, uint32_t& maxIndex) {
+   const KeptIndices& k = g_keptIndices;
+@@ -123,6 +124,45 @@
+   }
+   return true;
+ }
++
++// vertices() for a joined run (PoseShape) whose corners have not been moved yet: move(first, count, positions, normals) makes them a block at a time, on the
++// stack, and the rows are written from there. The moved corners never go through memory of their own. False: not taken (nothing written, nothing moved).
++template <class Layout, class Move>
++__attribute__((noinline)) bool posed(const Layout& layout, const GxVertices& V, uint8_t* dst, uint32_t stride, Move&& move) {
++  constexpr uint32_t kBlock = 96;
++  Stream s[12]; bool own[12] = {}; size_t ns = 0; W3 pos[kBlock], nrm[kBlock];
++  if (layout.empty() || layout.size() > 12 || (stride & 3) || (reinterpret_cast<uintptr_t>(dst) & 3) || !V.hasPos || V.hasPmIdx) return false;
++  const uint32_t count = V.count; uint32_t at = 0; bool dense = true, whole = true;
++  for (const SubmitAttr& sa : layout) {
++    Stream& x = s[ns]; x.kind = sa.kind; x.off = sa.offset; x.src = nullptr; x.fill[0] = x.fill[1] = x.fill[2] = 0;
++    switch (sa.kind) {
++      case DrawAttr::Pos: x.words = 3; x.step = 12; x.src = reinterpret_cast<const uint8_t*>(pos); own[ns] = true; break;
++      case DrawAttr::Nrm: x.words = 3; x.step = 12; if (V.hasNrm) { x.src = reinterpret_cast<const uint8_t*>(nrm); own[ns] = true; } else x.fill[2] = 0x3F800000u; break;
++      case DrawAttr::Clr0: x.words = 1; x.step = 4; if (V.hasClr[0]) x.src = V.clr[0].data(); else x.fill[0] = 0xFFFFFFFFu; break;
++      case DrawAttr::MtxIdx: x.words = 1; x.step = 1; break;
++      case DrawAttr::Tex: x.words = 2; x.step = 8; if (V.hasTex[sa.index]) x.src = reinterpret_cast<const uint8_t*>(V.tex[sa.index].data()); break;
++      default: return false;
++    }
++    dense = dense && sa.offset == at; at += x.words * 4;
++    whole = whole && x.src;
++    if (x.src && (reinterpret_cast<uintptr_t>(x.src) & 3)) return false;
++    ns++;
++  }
++  size_t k = 0; unsigned kind = 0; const uint8_t *clr = nullptr, *tex = nullptr; uint32_t used = 12;
++  if (dense && at == stride && whole && s[0].kind == DrawAttr::Pos) {
++    k = 1;
++    if (k < ns && s[k].kind == DrawAttr::Nrm) { kind |= 1; used += 12; k++; }
++    if (k < ns && s[k].kind == DrawAttr::Clr0) { kind |= 2; used += 4; clr = s[k++].src; }
++    if (k < ns && s[k].kind == DrawAttr::Tex) { kind |= 8; used += 8; tex = s[k++].src; }
++  }
++  for (uint32_t first = 0; first < count; first += kBlock) {
++    const uint32_t n = count - first < kBlock ? count - first : kBlock; uint8_t* block = dst + size_t(first) * stride;
++    move(first, n, reinterpret_cast<float*>(pos), reinterpret_cast<float*>(nrm));
++    if (k) rowFn(kind)(reinterpret_cast<W*>(block), pos, nrm, reinterpret_cast<const W*>(clr) + (clr ? first : 0), nullptr, reinterpret_cast<const W2*>(tex) + (tex ? first : 0), (stride - used) / 4, n);
++    for (size_t j = k; j < ns; j++) column(s[j], block, stride, own[j] ? 0 : first, n);
++  }
++  return true;
++}
+ 
+ // 32-bit triangle indices to 16 bits. False when one of them (base added) needs more than 16 bits: the caller's own loop then decides (its result for such a
+ // draw depends on whether it looks at the index before or after the cut). maxIndex: the largest one (kept when it was larger already).
+--- a/hw6/src3ds/renderer3ds.cpp
++++ b/hw6/src3ds/renderer3ds.cpp
+@@ -3168,10 +3168,71 @@
+   const uint64_t h = dynTailHash(replayTailBegin(S), replayTailBytes(S));
+   return (h ^ (uint64_t(S.draw.numPosMtx) << 56) ^ (uint64_t(S.draw.vtx.numPosMtx) << 48)) | 1;
+ }
++// A joined run (poseRun) that finds its entry in dynTry, which is nearly every one: its corners were moved into an array of their own, read back from there into
++// the arena rows, and its triangle list, which never changes, was copied into the arena and flushed again every frame. All of that is more than the caches hold.
++// The moves are now noted and made while the rows are written (vtxpack.h posed); every other reader of the positions gets them first (poseSettled, in
++// drawOne). The triangle list lies in flushed linear memory once and the draw names it there. Same vertex and index bytes, the index list at another address.
++// N3DS_POSE_DIRECT: 0 old, 1 only the triangle list, 2 only the corners, 3 both. (Calls that cannot throw, in straight lines: dynTry, drawOne and poseRun keep
++// their shape, and with it their counters of the last profile run.)
++static __attribute__((noinline)) int poseDirect() noexcept { T2P_ENV_ONCE(int, v, [] { const char* e = std::getenv("N3DS_POSE_DIRECT"); return e && *e >= '0' && *e <= '3' ? *e - '0' : 3; }()); return v; }
++static void poseMove(const float* in, float* out, uint32_t count, const float (*m)[4], bool translate);
++struct PoseLater {
++  static constexpr int kMax = 320;
++  struct Part { const float* in; float* out; uint32_t count; float m[3][4]; };
++  Part part[2][kMax]; int n[2] = {};   // [0] normals, [1] positions; in the order of the corners
++  bool full = false;                   // more parts than that: this run is moved at once
++};
++static PoseLater g_poseLater;   // render owner only; what is noted belongs to the draw of vtxpack::g_keptIndices' run, from poseRun to poseRunDone
++static __attribute__((noinline)) void poseSettle() noexcept {
++  for (int k = 0; k < 2; k++) { for (int i = 0; i < g_poseLater.n[k]; i++) { const PoseLater::Part& p = g_poseLater.part[k][i]; poseMove(p.in, p.out, p.count, p.m, k != 0); } g_poseLater.n[k] = 0; }
++}
++static __attribute__((noinline)) void poseLater(const float* in, float* out, uint32_t count, const float (*m)[4], bool translate) noexcept {
++  PoseLater& L = g_poseLater; int& n = L.n[translate];
++  if (!L.full && (!(poseDirect() & 2) || n == PoseLater::kMax)) { L.full = true; poseSettle(); }
++  if (L.full) { poseMove(in, out, count, m, translate); return; }
++  PoseLater::Part& p = L.part[translate][n++]; p.in = in; p.out = out; p.count = count; std::memcpy(p.m, m, sizeof p.m);
++}
++// corners [first, first + n) of the noted run, asked for from the first to the last
++struct PoseCursor {
++  int i[2] = {}; uint32_t done[2] = {};
++  void take(int k, uint32_t n, float* out) {
++    while (n) {
++      const PoseLater::Part& p = g_poseLater.part[k][i[k]]; const uint32_t left = p.count - done[k], c = left < n ? left : n;
++      poseMove(p.in + size_t(done[k]) * 3, out, c, p.m, k != 0); out += size_t(c) * 3; n -= c;
++      if (c == left) { i[k]++; done[k] = 0; } else done[k] += c;
++    }
++  }
++};
++static __attribute__((noinline)) bool dynPackPosed(const DrawPacket& P, const GxDraw& d, uint8_t* packed) noexcept {
++  const GxVertices& V = d.v;
++  if (vtxpack::worth(V.count)) {
++    PoseCursor c; const bool nrm = V.hasNrm;
++    if (vtxpack::posed(P.layout, V, packed, P.stride, [&](uint32_t, uint32_t n, float* pos, float* nr) { c.take(1, n, pos); if (nrm) c.take(0, n, nr); })) return true;
++  }
++  poseSettle();
++  return false;
++}
++static inline bool poseListStays(const GxDraw& d) { return vtxpack::g_keptIndices.draw == &d && vtxpack::g_keptIndices.linear; }
++// Backend3ds::reserveGeometry for dynTry; a list that stays needs no room: ib is the list itself, and dynPackGeometry leaves it as it is.
++// (This and buildDrawSettled are weak: to the callers they are calls that may do anything, as those they stand for, which keeps the callers' counters valid.)
++__attribute__((weak)) bool dynReserve(Backend3ds& be, size_t bytes, size_t n, const GxDraw& d, uint8_t*& vb, uint16_t*& ib) {
++  const bool stays = poseListStays(d);
++  if (!be.reserveGeometry(bytes, stays ? 0 : n, vb, ib)) return false;
++  if (stays) ib = const_cast<uint16_t*>(vtxpack::g_keptIndices.idx);
++  return true;
++}
++// buildDrawInto reads the positions (so does reuse::makeKey: with reuse on nothing is noted, poseRun)
++static __attribute__((noinline)) const GxDraw& poseSettled(const GxDraw& d) noexcept { if (g_poseLater.n[1]) poseSettle(); return d; }
++__attribute__((weak)) void buildDrawSettled(DrawPacket& P, const GxState& S, const GxDraw& d, const Options& opt, const FrameConfig& fc, DrawCompileCache* cache, bool notes,
++                                            PackedGeometryCache* packCache, uint64_t geoId, const PacketGeometryOutput* output, const matrixbatch::Group* group,
++                                            std::shared_ptr<const PicaDraw> compiled, std::shared_ptr<PackedUniforms> prepared = {}) {
++  buildDrawInto(P, S, poseSettled(d), opt, fc, cache, notes, packCache, geoId, output, group, std::move(compiled), std::move(prepared));
++}
+ // the vertex and index bytes fillPacket makes for one (ungrouped, interleaved) draw with this packet's layout; returns the largest index
+ static uint32_t dynPackGeometry(const DrawPacket& P, const GxDraw& d, uint8_t* packed, uint16_t* idx) {
+   const GxVertices& V = d.v; const uint32_t stride = P.stride, count = V.count;
+-  if (vtxpack::worth(count) && vtxpack::vertices(P.layout, V, packed, stride, static_cast<const std::array<int8_t, 10>*>(nullptr))) {   // (Claude RC101) vtxpack.h
++  if ((g_poseLater.n[1] && dynPackPosed(P, d, packed)) || (vtxpack::worth(count) && vtxpack::vertices(P.layout, V, packed, stride, static_cast<const std::array<int8_t, 10>*>(nullptr)))) {   // (Claude RC101) vtxpack.h
++    if (idx == vtxpack::g_keptIndices.idx) return vtxpack::g_keptIndices.top;
+     uint32_t top = 0; if (vtxpack::keptIndices(d, idx, top) || vtxpack::indices(d.tris.data(), d.tris.size(), 0, idx, top)) return top;
+   } else
+   for (const SubmitAttr& sa : P.layout) {
+@@ -3199,6 +3260,7 @@
+         break;
+     }
+   }
++  if (idx == vtxpack::g_keptIndices.idx) return vtxpack::g_keptIndices.top;
+   uint32_t maxIndex = 0;
+   for (size_t i = 0; i < d.tris.size(); i++) { const uint32_t v = d.tris[i]; if (v > maxIndex) maxIndex = v; idx[i] = uint16_t(v); }
+   return maxIndex;
+@@ -3341,10 +3403,10 @@
+     }
+     g_dynRecStats[2]++;
+   }
+-  if (!be_.reserveGeometry(vbytes, geom.tris.size(), vb, ib)) { g_dynStats[5]++; return false; }
++  if (!dynReserve(be_, vbytes, geom.tris.size(), geom, vb, ib)) { g_dynStats[5]++; return false; }
+   if (dynPackGeometry(P, geom, vb, ib) >= geom.v.count) { be_.rewindGeometry(mark); g_dynStats[5]++; return false; }
+   C3dPlan& L = e->plan;
+-  L.vertices = vb; L.vertexBytes = uint32_t(vbytes); L.indices = ib; L.indexCount = uint32_t(geom.tris.size()); L.linearGeometry = false;
++  L.vertices = vb; L.vertexBytes = uint32_t(vbytes); L.indices = ib; L.indexCount = uint32_t(geom.tris.size()); L.linearGeometry = ib == vtxpack::g_keptIndices.idx;
+   fogVerify(errLog_, L, P.pica(), S.draw.fog, "dyn");
+   D.packetOk = D.planOk = true; D.vertices = geom.v.count; D.triangles = uint32_t(geom.tris.size() / 3);
+   D.drawn = be_.draw(L);
+@@ -3672,7 +3734,7 @@
+     if(directGeo){residentOut.context=this;residentOut.allocate=[](void* c,size_t bytes,size_t count,uint8_t*& v,uint16_t*& i){Renderer3ds& r=*static_cast<Renderer3ds*>(c);
+       return !r.residentSeen_.prevHas(r.residentLookup_.hash)&&r.be_.reserveGeometry(bytes,count,v,i);};}
+   }
+-  if(!prepared && !hit)buildDrawInto(packet_, use.state(), geom, opt, fc, useDrawCache_ ? &drawCache_ : nullptr, opt_.packetNotes,
++  if(!prepared && !hit)buildDrawSettled(packet_, use.state(), geom, opt, fc, useDrawCache_ ? &drawCache_ : nullptr, opt_.packetNotes,
+                 (use.geo && !group && !reuseTry && !residentTry) ? &packCache_ : nullptr, (use.geo && !group && !reuseTry && !residentTry) ? use.geo->id : 0,
+                 opt_.directPack ? &output : residentTry ? &residentOut : directNoGeo(use,group,reuseTry) ? &output : nullptr,group,compiled,rows);   // (Claude v83) a matrix group packs its members (no pack cache)
+   const bool residentHit=residentTry && residentLookup_.hit && packet_.externalVertices;
+@@ -4348,9 +4410,24 @@
+ struct PoseShape {
+   struct Part { uint16_t member; uint8_t slot; uint32_t count; };
+   std::vector<uint64_t> ids; uint32_t need = 0; std::vector<Part> parts; std::vector<float> in, inN;
+-  GxVertices v; decltype(GxDraw::tris) tris; std::vector<uint16_t> tris16; uint32_t top = 0; uint32_t count = 0; uint64_t last = 0; uint32_t seen = 0; bool built = false;
++  GxVertices v; decltype(GxDraw::tris) tris; std::vector<uint16_t> tris16; uint16_t* gpu16 = nullptr; size_t gpuRoom = 0; uint32_t top = 0; uint32_t count = 0; uint64_t last = 0; uint32_t seen = 0; bool built = false;
+ };
+ static PoseShape g_poseShapes[24]; static PoseShape* g_poseShapeUsed = nullptr; uint64_t g_poseShapeBuilt = 0;
++// The 16-bit list in linear memory of its own (tris16 stays empty then). A slot is given to another run only after 60 frames without a draw (poseRun): no
++// queued list reads the old one any more. Kept small, and only while linear memory is plentiful.
++static size_t g_poseGpuBytes = 0;
++static __attribute__((noinline)) void poseListToLinear(PoseShape& P) {
++  const size_t bytes = P.tris16.size() * 2;
++  if (P.gpu16 && (P.gpuRoom < bytes || !bytes)) { linearFree(P.gpu16); g_poseGpuBytes -= P.gpuRoom; P.gpu16 = nullptr; P.gpuRoom = 0; }
++  if (!(poseDirect() & 1) || !bytes) return;
++  if (!P.gpu16) {
++    if (g_poseGpuBytes + bytes > (512u << 10) || linearSpaceFree() < (4u << 20)) return;
++    P.gpu16 = static_cast<uint16_t*>(linearAlloc(bytes)); if (!P.gpu16) return;
++    P.gpuRoom = bytes; g_poseGpuBytes += bytes;
++  }
++  std::memcpy(P.gpu16, P.tris16.data(), bytes); C3Dx_FlushDataCache(P.gpu16, uint32_t(bytes));
++  std::vector<uint16_t>().swap(P.tris16);
++}
+ static void buildPoseShape(PoseShape& P, const EventDeque3ds& evs, size_t k) {
+   int W = 4 + (P.need & 1 ? 3 : 0); for (int c = 0; c < 2; c++) if (P.need & (2u << c)) W++; for (int t = 0; t < 8; t++) if (P.need & (8u << t)) W += 2;
+   size_t nv = 0, nt = 0; for (size_t j = 0; j < k; j++) { nv += evs[j].geo->d.v.count; nt += evs[j].geo->d.tris.size(); }
+@@ -4395,6 +4472,7 @@
+   for (size_t j = 0; j < k; j++) { const GxDraw& g = evs[j].geo->d; for (size_t q = 0; q < g.tris.size(); q++) *t++ = cornerOf[base + g.tris[q]]; base += g.v.count; }
+   P.top = 0; for (uint32_t q : P.tris) P.top = std::max(P.top, q);
+   P.tris16.clear(); if (P.top <= 0xFFFF) P.tris16.assign(P.tris.begin(), P.tris.end());
++  poseListToLinear(P);
+   P.v.count = P.count; P.built = true; g_poseShapeBuilt++;
+ }
+ static void poseMove(const float* in, float* out, uint32_t count, const float (*m)[4], bool translate) {
+@@ -4413,10 +4491,11 @@
+ static __attribute__((noinline)) void keepPoseIndices(const GxDraw& d, const PoseShape& P) noexcept {
+   T2P_ENV_ONCE(bool, keep, [] { const char* v = std::getenv("N3DS_POSE_INDEX"); return !(v && *v == '0'); }());
+   vtxpack::g_keptIndices.draw = nullptr;
+-  if (keep && !P.tris16.empty() && P.tris16.size() == d.tris.size()) vtxpack::g_keptIndices = {&d, P.tris16.data(), P.tris16.size(), P.top};
++  if (keep && P.tris16.empty() && P.gpu16) vtxpack::g_keptIndices = {&d, P.gpu16, d.tris.size(), P.top, true};
++  if (keep && !P.tris16.empty() && P.tris16.size() == d.tris.size()) vtxpack::g_keptIndices = {&d, P.tris16.data(), P.tris16.size(), P.top, false};
+ }
+ void Renderer3ds::poseRunDone(Ev& x) {
+-  vtxpack::g_keptIndices.draw = nullptr;
++  vtxpack::g_keptIndices.draw = nullptr; vtxpack::g_keptIndices.idx = nullptr; g_poseLater.n[0] = g_poseLater.n[1] = 0; g_poseLater.full = false;
+   if (!g_poseShapeUsed) return;
+   std::swap(x.d.v, g_poseShapeUsed->v); x.d.tris.swap(g_poseShapeUsed->tris); x.d.v.count = 0; g_poseShapeUsed = nullptr;
+ }
+@@ -4479,11 +4558,12 @@
+     if (++P->seen < 10 || builtFrame == frames_) return 0;
+     builtFrame = frames_; buildPoseShape(*P, evs_, k);
+   }
++  g_poseLater.full = reuseOn_ || S.proj.ortho;   // 2D: widescreenXScale reads the corners before they are packed (dynTry with a new projection)
+   const float* in = P->in.data(); float* out = P->v.pos.data(); const float* inN = P->inN.data(); float* outN = P->v.nrm.data();
+   for (const PoseShape::Part& part : P->parts) {
+     const auto U = poseView(evs_[part.member].state());
+-    poseMove(in, out, part.count, U.pos[part.slot], true); in += size_t(part.count) * 3; out += size_t(part.count) * 3;
+-    if (need & 1) { poseMove(inN, outN, part.count, U.nrm[part.slot], false); inN += size_t(part.count) * 3; outN += size_t(part.count) * 3; }
++    poseLater(in, out, part.count, U.pos[part.slot], true); in += size_t(part.count) * 3; out += size_t(part.count) * 3;
++    if (need & 1) { poseLater(inN, outN, part.count, U.nrm[part.slot], false); inN += size_t(part.count) * 3; outN += size_t(part.count) * 3; }
+   }
+   const GxDraw& g0 = x.geo->d;
+   x.d = GxDraw{}; x.d.prim = g0.prim; x.d.vatIdx = g0.vatIdx; x.d.vcd = g0.vcd; x.d.vat = g0.vat; x.d.vcd.pmIdx = 0; x.d.commandCount = 0;
 --- a/n3ds/build.sh
 +++ b/n3ds/build.sh
 @@ -515,7 +515,9 @@
@@ -1448,6 +1790,31 @@
    # (Claude RC102) game code compiled for a small footprint: a tick at sea ran ~640 KB of code through the 16 KB instruction cache, much of it
    # copies inlined at call sites that run once or a few times a tick. Only the hottest call sites are inlined, code outside the
    # hot part of the profile is built for size (never less precise: no float option changes), and every function has its own section, so that the linker
+--- a/n3ds/gen/typed_gx/GXDispList.cpp
++++ b/n3ds/gen/typed_gx/GXDispList.cpp
+@@ -136,6 +136,22 @@
+   for(u32 i=0;i<o->matrixCount;++i)aurora::gx::fifo::write_u16(o->matrixIndices[i]);
+   aurora::gx::fifo::publish();return 1;
+ }
++// (Claude) GXCallDisplayList for lists that only set state (a J3D material's list, a shape's vertex format list; origin_prof_3ds.cpp has the
++// entry the game calls). Same bytes, same shadow state, but no publish of its own: nothing is drawn yet, and the draw that follows publishes both (GXEnd,
++// a shape reference, a geometry list, the end of the frame, a drain). The decoder may always have been this late. Thread mode only;
++// N3DS_STATE_PUBLISH=1: publish as before.
++extern "C" int n3dsFifoThreadMode(void);
++extern "C" int g_n3dsFifoMode;
++extern "C" int g_n3dsPaintMade;
++static int sStatePublish = -1;
++extern "C" void n3dsGxStateListReal(const void* data, uint32_t nbytes) {
++  if (__builtin_expect(sStatePublish < 0, 0)) { const char* e = std::getenv("N3DS_STATE_PUBLISH"); sStatePublish = e && e[0] == '1'; }
++  if (__gx->dirtyState != 0) __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) __GXSendFlushPrim();
++  n3ds_bpshadow::invalidate();
++  aurora::gx::fifo::write_data(data, nbytes);
++  if (sStatePublish || g_n3dsPaintMade || !(g_n3dsFifoMode >= 0 ? g_n3dsFifoMode : n3dsFifoThreadMode())) aurora::gx::fifo::publish();
++}
+ extern "C" uint64_t n3dsMaterialRegister(const uint8_t*,uint32_t);
+ extern "C" int n3dsJ3dTryDirectV1(const N3dsJ3dOfferV1* o) {
+   static const bool capturing = std::getenv("COS_WWRP") != nullptr;
 --- /dev/null
 +++ b/n3ds/gen/typed_gx/GXFrameBuffer.cpp
 @@ -0,0 +1,223 @@
@@ -1674,6 +2041,31 @@
 +// TODO GXClearBoundingBox
 +// TODO GXReadBoundingBox
 +}
+--- a/n3ds/gen_typed_gx.py
++++ b/n3ds/gen_typed_gx.py
+@@ -113,6 +113,22 @@
+   for(u32 i=0;i<o->matrixCount;++i)aurora::gx::fifo::write_u16(o->matrixIndices[i]);
+   aurora::gx::fifo::publish();return 1;
+ }
++// (Claude) GXCallDisplayList for lists that only set state (a J3D material's list, a shape's vertex format list; origin_prof_3ds.cpp has the
++// entry the game calls). Same bytes, same shadow state, but no publish of its own: nothing is drawn yet, and the draw that follows publishes both (GXEnd,
++// a shape reference, a geometry list, the end of the frame, a drain). The decoder may always have been this late. Thread mode only;
++// N3DS_STATE_PUBLISH=1: publish as before.
++extern "C" int n3dsFifoThreadMode(void);
++extern "C" int g_n3dsFifoMode;
++extern "C" int g_n3dsPaintMade;
++static int sStatePublish = -1;
++extern "C" void n3dsGxStateListReal(const void* data, uint32_t nbytes) {
++  if (__builtin_expect(sStatePublish < 0, 0)) { const char* e = std::getenv("N3DS_STATE_PUBLISH"); sStatePublish = e && e[0] == '1'; }
++  if (__gx->dirtyState != 0) __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) __GXSendFlushPrim();
++  n3ds_bpshadow::invalidate();
++  aurora::gx::fifo::write_data(data, nbytes);
++  if (sStatePublish || g_n3dsPaintMade || !(g_n3dsFifoMode >= 0 ? g_n3dsFifoMode : n3dsFifoThreadMode())) aurora::gx::fifo::publish();
++}
+ extern "C" uint64_t n3dsMaterialRegister(const uint8_t*,uint32_t);
+ extern "C" int n3dsJ3dTryDirectV1(const N3dsJ3dOfferV1* o) {
+   static const bool capturing = std::getenv("COS_WWRP") != nullptr;
 --- a/n3ds/public/package_public.sh
 +++ b/n3ds/public/package_public.sh
 @@ -42,6 +42,7 @@
@@ -2238,6 +2630,22 @@
      }
    }
    s_gameStarted=true;
+--- a/n3ds/src/origin_prof_3ds.cpp
++++ b/n3ds/src/origin_prof_3ds.cpp
+@@ -101,6 +101,13 @@
+   if (__builtin_expect(g_n3dsDlCensusOpen | g_gxOriginProf, 0)) { callListDiag(data, nbytes, __builtin_return_address(0)); return; }
+   __real_GXCallDisplayList(data, nbytes);
+ }
++// (Claude) the same for a list that only sets state: its bytes wait for the next draw's publish (GXDispList.cpp, N3DS_STATE_PUBLISH)
++extern "C" void n3dsGxStateListReal(const void* data, uint32_t nbytes);
++extern "C" void n3dsGxCallStateList(const void* data, uint32_t nbytes) {
++  g_cDls++;g_cDlBytes+=nbytes;
++  if (__builtin_expect(g_n3dsDlCensusOpen | g_gxOriginProf, 0)) { callListDiag(data, nbytes, __builtin_return_address(0)); return; }
++  n3dsGxStateListReal(data, nbytes);
++}
+ 
+ // (Claude) N3DS_PROF_WAIT=1 diagnostic: time the calling thread spends inside fifo::drain() / fifo::sync() (linked with --wrap; calls from
+ // other files only). Read and cleared by aurora_3ds.cpp's [game-wait] line.
 --- a/n3ds/src/performance_3ds.h
 +++ b/n3ds/src/performance_3ds.h
 @@ -321,7 +321,7 @@

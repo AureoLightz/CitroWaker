@@ -42,3 +42,14 @@ counters so far to `/3ds/ww3ds/ww.profraw` every minute and at the end, and alwa
 **Hold 30 FPS remembers stages.** What each stage or room needed is written to `/3ds/ww3ds/detail_memory.bin` when the game is closed normally and read at the next start, so a
 heavy place starts with the detail it ended with. A 2.0.1 console log showed about 4 s at 12 fps on arriving at Outset while this was learned again.
 Average speed afterwards is unchanged. `N3DS_HOLD_MEMORY=0`: old. `governor-test/` checks the logic on a PC (`g++ -std=c++20 -I<n3ds/src> main.cpp`); not yet run on a console.
+
+**Joined character runs (renderer).** The triangle list lies once in GPU memory and corners are moved straight into the draw arena. Estimate 0.3-0.75 ms a frame, 0.6-1.5 ms in crowded scenes.
+`N3DS_POSE_DIRECT=0`: old. 2D runs are still moved at once: `widescreenXScale` reads their corners before they are packed. `pose-test/` compares old and new code (91 random runs identical; paths
+in it are those of the work machine).
+
+**Fewer hand-offs (painter).** Lists that only set state wait for the next draw's publish. Same bytes. Estimate 0.15-0.35 ms per painted tick at Outset. `N3DS_STATE_PUBLISH=1`: old.
+
+**Decoder.** Cache prefetch hints for the stream and the retained comparison; the gain is unknown. 80 random streams identical.
+
+Looked at and left out: remembered foliage matrices (about 0.1 ms, three hot loops lose their profile), lazily written primitive runs (`GxRetainer::match` loses its profile), GPU changes (nothing
+provable; in the heavy Outset windows the renderer does not wait for the GPU). None of this section has been measured on a console.
