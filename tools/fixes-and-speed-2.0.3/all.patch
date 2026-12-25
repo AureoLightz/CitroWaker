@@ -1790,6 +1790,53 @@
    # (Claude RC102) game code compiled for a small footprint: a tick at sea ran ~640 KB of code through the 16 KB instruction cache, much of it
    # copies inlined at call sites that run once or a few times a tick. Only the hottest call sites are inlined, code outside the
    # hot part of the profile is built for size (never less precise: no float option changes), and every function has its own section, so that the linker
+--- a/n3ds/citro3d/source/renderqueue.c
++++ b/n3ds/citro3d/source/renderqueue.c
+@@ -576,6 +576,8 @@
+ 	return C3Dx_FrameKick();
+ }
+ 
++extern int C3Dx_flushMode, C3Dx_storeMode;   // texture.c
++void C3Dx_FlushDataCache(const void* p, u32 size);
+ void C3D_FrameSplit(u8 flags)
+ {
+ 	u32 *cmdBuf, cmdBufSize;
+@@ -584,6 +586,13 @@
+ 	{
+ 		if (kicked && !gpuRunFlag) { gpuRunStart = svcGetSystemTick(); gpuRunFlag = true; }   // (Claude v195) joins the active queue
+ 		C3Di_TlList(&C3Di_GetContext()->gxQueue);
++		// (Claude 2.0.3) GSP's own flush of a list of 16 KB or more empties the L1 data cache of all four cores (see texture.c): store it here
++		// instead. The list is final once split off. Off with the boot test or N3DS_CACHE_STORE=0; N3DS_CACHE_STORE=1: vertex data and textures only.
++		if ((flags & GX_CMDLIST_FLUSH) && C3Dx_storeMode > 1 && C3Dx_flushMode == 1 && cmdBufSize*4 >= 0x4000)
++		{
++			C3Dx_FlushDataCache(cmdBuf, cmdBufSize*4);
++			flags &= ~GX_CMDLIST_FLUSH;
++		}
+ 		GX_ProcessCommandList(cmdBuf, cmdBufSize*4, flags);
+ 	}
+ }
+--- a/n3ds/citro3d/source/texture.c
++++ b/n3ds/citro3d/source/texture.c
+@@ -237,10 +237,19 @@
+ // syscore, beside the audio thread), whose handler calls svcFlushProcessDataCache on the caller's process: mode 1 calls that SVC directly
+ // (same cache work, no cross-core service round trip; the CIA's exheader grants SVC 0x54). Mode 0: the GSP request, as before.
+ int C3Dx_flushMode = 0;
++// (Claude 2.0.3) a flush of 16 KB or more empties the L1 data cache of all four cores and drops the range from the L2 cache line by line
++// (Kernel11 CleanInvalidateDataCacheRange). Data the GPU only READS needs just the clean: the L2 cache is write-through, so
++// svcStoreProcessDataCache puts it in memory and leaves the caches warm. The last line still gets the full flush: that ends with the L2
++// controller's cache sync, which empties its write buffer. Below 16 KB the flush works line by line and is kept.
++// 0 = off; set by gpu_3ds.cpp after its boot test. N3DS_CACHE_STORE=0: off.
++int C3Dx_storeMode = 0;
+ unsigned C3Dx_flushCalls = 0;
+ void C3Dx_FlushDataCache(const void* p, u32 size)
+ {
+ 	C3Dx_flushCalls++;
++	if (C3Dx_storeMode && C3Dx_flushMode == 1 && size >= 0x4000 &&
++	    R_SUCCEEDED(svcStoreProcessDataCache(CUR_PROCESS_HANDLE, (u32)p, size)) &&
++	    R_SUCCEEDED(svcFlushProcessDataCache(CUR_PROCESS_HANDLE, ((u32)p + size - 1) & ~31u, 32))) return;
+ 	if (C3Dx_flushMode == 1 && R_SUCCEEDED(svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)p, size))) return;
+ 	GSPGPU_FlushDataCache(p, size);
+ }
 --- a/n3ds/gen/typed_gx/GXDispList.cpp
 +++ b/n3ds/gen/typed_gx/GXDispList.cpp
 @@ -136,6 +136,22 @@
@@ -2385,6 +2432,15 @@
    uint32_t tick(const Input& in) {
 --- a/n3ds/src/gpu_3ds.cpp
 +++ b/n3ds/src/gpu_3ds.cpp
+@@ -23,7 +23,7 @@
+ static std::atomic<int> g_foliageAb{-1};   // (Claude v100) N3DS_AB_CYCLE overrides foliage_far per phase; -1: the setting
+ static std::atomic<int> g_abDrawReuse{-1};   // (Claude v97) N3DS_AB_CYCLE: wanted draw-reuse state, -1 = not cycling
+ uint64_t g_tevSegChecks = 0, g_tevSegBad = 0;   // (Claude v148y diag) record_frame_3ds.h
+-extern "C" int C3Dx_flushMode; extern "C" unsigned C3Dx_flushCalls;   // (Claude v148x) n3ds/citro3d texture.c
++extern "C" int C3Dx_flushMode; extern "C" int C3Dx_storeMode; extern "C" unsigned C3Dx_flushCalls;   // (Claude v148x) n3ds/citro3d texture.c
+ extern "C" unsigned n3dsFifoDrainStalls;   // (Claude v96) gen/fifo_3ds.cpp: game-thread waits instead of FIFO buffer growth past 1 MiB
+ // 3DS side of the port (built with devkitARM g++, like the renderer): the screens, citro3d, the GX renderer
+ // (Renderer3ds), HID input and the log. The game side (clang, Aurora's GX layer) reaches it through n3ds.h only, so
 @@ -311,6 +311,24 @@
    waveShare.store(glide(std::min(waveShare.load(std::memory_order_relaxed), wavesOwn), std::min(waves, wavesOwn), jump), std::memory_order_relaxed);
    blurCover.store(glide(std::min(blurCover.load(std::memory_order_relaxed), blurOwn), std::min(blur, blurOwn), jump), std::memory_order_relaxed);
@@ -2427,7 +2483,64 @@
  // d_s_play.cpp, every tick of a play scene. flags: 1 event, 2 fade, 4 menu over the game, 8 photo mode
  extern "C" void n3dsGovernorScene(const char* stage, int room, int flags) {
    uint32_t h = 2166136261u; for (int i = 0; i < 8 && stage[i]; ++i) h = (h ^ uint8_t(stage[i])) * 16777619u;
-@@ -2453,7 +2472,7 @@
+@@ -1398,6 +1417,38 @@
+   else n3dsLog("[cache-test] keeping L2 off\n");
+   ptmSysmExit();
+ }
++// (Claude 2.0.3) the cheaper cache store (citro3d texture.c C3Dx_storeMode) stays on only if the GPU's copy engine reads back exactly what the
++// CPU wrote: first write, rewrite, both other render cores, odd offsets and sizes, all at the sizes that take the new path.
++static void tryStore() {
++  if (const char* v = std::getenv("N3DS_CACHE_STORE")) if (*v == '0') { n3dsLog("[cache-store] off (setting)\n"); return; }
++  if (C3Dx_flushMode != 1) { n3dsLog("[cache-store] off (flushes go through GSP)\n"); return; }
++  const size_t N = 256u << 10;
++  u8* a = static_cast<u8*>(linearAlloc(N)); u8* b = static_cast<u8*>(linearAlloc(N));
++  if (!a || !b) { if (a) linearFree(a); if (b) linearFree(b); n3dsLog("[cache-store] off (no memory for the test)\n"); return; }
++  const Result direct = svcStoreProcessDataCache(CUR_PROCESS_HANDLE, u32(a), u32(N));
++  C3Dx_storeMode = 1;
++  unsigned bad = 0;
++  const u64 t0 = svcGetSystemTick();
++  for (int round = 0; round < 6; round++) {
++    const u32 seed = u32(100 + round);
++    const int core = round == 3 ? 2 : round == 4 ? 3 : -1;
++    Thread t = nullptr; Job j{a, N, seed};
++    if (core >= 0) t = threadCreate(fillThread, &j, 0x1000, 0x18, core, false);
++    if (t) { threadJoin(t, U64_MAX); threadFree(t); } else fill(a, N, seed);
++    if (round == 5) { const size_t cut = (100u << 10) + 52; C3Dx_FlushDataCache(a, u32(cut)); C3Dx_FlushDataCache(a + cut, u32(N - cut)); }
++    else C3Dx_FlushDataCache(a, u32(N));
++    dma(a, b, N); bad += compare(b, N, seed);
++  }
++  const double ms = double(svcGetSystemTick() - t0) * 1000.0 / SYSCLOCK_ARM11;
++  // the same freshly written data before each timing
++  fill(a, N, 7); const u64 c0 = svcGetSystemTick(); svcFlushProcessDataCache(CUR_PROCESS_HANDLE, u32(a), u32(N)); const u64 c1 = svcGetSystemTick();
++  fill(a, N, 8); const u64 c2 = svcGetSystemTick(); C3Dx_FlushDataCache(a, u32(N)); const u64 c3 = svcGetSystemTick();
++  if (bad || R_FAILED(direct)) C3Dx_storeMode = 0;
++  else { const char* v = std::getenv("N3DS_CACHE_STORE"); C3Dx_storeMode = v && *v == '1' ? 1 : 2; }   // 2: command lists too
++  n3dsLog("[cache-store] %s: wrong 32-byte lines %u, call %08lx; 256 KB flush %.0f us, store %.0f us; test %.1f ms\n", C3Dx_storeMode == 2 ? "on" : C3Dx_storeMode ? "on, not for command lists" : "off", bad, (unsigned long)direct,
++          double(c1 - c0) * 1e6 / SYSCLOCK_ARM11, double(c3 - c2) * 1e6 / SYSCLOCK_ARM11, ms);
++  linearFree(a); linearFree(b);
++}
+ }  // namespace cachetest
+ 
+ void n3dsDepthPeekService(void);   // (Claude v176) deferred depth peeks (defined below n3dsReadClearDepth)
+@@ -1494,6 +1545,7 @@
+       (unsigned long)q[7], (unsigned long)q[8], (unsigned long)q[9], (unsigned long)q[10], (unsigned long)q[11]);
+   else n3dsLog("[gpu] GPU registers are not read (v158)\n");
+   cachetest::runAndFix();   // (Claude v101)
++  cachetest::tryStore();    // (Claude 2.0.3)
+   if (const char* v = std::getenv("N3DS_CORE_PROBE"); v && *v == '1') coreprobe::run("boot");   // (Claude v94) "[core-probe]": per-core speed (core 3 = FIFO worker, core 2 = renderer); v216: opt-in, it cost ~2 s of every boot on the console (3 cores x 3 reps x ~190 ms)
+   if (std::getenv("N3DS_DEPTH_PROBE")) depthprobe::run();   // (Claude v85) "[depth-probe]" lines; v90: only on request (env.txt N3DS_DEPTH_PROBE=1), its findings are in pipeline.h
+   if (g_perf.wide800) {   // (Claude v158) 800px mode: the New 3DS top screen's 800x240 wide mode
+@@ -1536,6 +1588,9 @@
+   ro.texCache.directEncode=g_perf.directTexture;
+   ro.texCache.fastLossyError=g_perf.texErrorTable;
+   ro.arenaBytes = 7u << 19;   // (Claude v163) 3.5 MiB vertex arena (was 6): console arena peak in every log <= 2.3 MiB; N3DS_ARENA_KB overrides
++  // (Claude 2.0.3) console 2.0.1, arrival at Outset: 3.5 MiB filled up, 4 draws and a screen copy were missing for that frame. 6 MiB again where
++  // memory allows (that log: at least 19.6 MiB of linear memory free, two arenas = 5 MiB more).
++  if (bigLinearExtra() >= (24u << 20)) ro.arenaBytes = 6u << 20;
+   if (const char* v = std::getenv("N3DS_ARENA_KB")) ro.arenaBytes = size_t(std::atoi(v)) << 10;
+   ro.texCache.budgetBytes = 8u << 20;
+   if (const size_t lx = bigLinearExtra()) ro.texCache.budgetBytes += std::min<size_t>(g_n3dsMem1LinearBytes ? lx / 2 : lx * 6 / 10, 16u << 20);   /* (Claude v242) half when MEM1 shares the linear extra */   // (Claude v239) Dev1: ~+10 MiB of textures
+@@ -2453,7 +2508,7 @@
    uiLanguageInit();   // (Claude RC92)
    if(bigCacheHeapExtra()>=(16u<<20)){g_perf.replayKb=std::max(g_perf.replayKb,16384);g_perf.retainKb=std::max(g_perf.retainKb,8192);}   // (Claude v239) Dev1 heap
    if(bigLinearExtra()>=(8u<<20))g_perf.residentKb=std::max(g_perf.residentKb,6144);   // (Claude v239) Dev1 linear: resident geometry 2 -> 6 MiB
@@ -2436,7 +2549,7 @@
    citro_settings::fpsEnabled.store(g_perf.frameCounter,std::memory_order_relaxed);
    { const char* o=std::getenv("N3DS_PROF_ORIGIN"); g_gxOriginProf = o && o[0]=='1'; }
    {   // (Claude v148x) direct SVC cache flushes (citro3d texture.c C3Dx_FlushDataCache): the CIA's exheader grants SVC 0x54; the .3dsx (Homebrew
-@@ -3158,11 +3177,15 @@
+@@ -3158,11 +3213,15 @@
  // (Claude v176) [game-split]: game-thread time per phase (f_pc_manager.cpp 0-3; 4 decode-overlap wait, 5 frame-end wait (aurora_3ds.cpp),
  // 6 depth-peek wait), logged per tick beside [pacing] every 300 ticks. Always on: two clock reads per phase.
  uint64_t g_splitTicks[8];
@@ -2452,7 +2565,7 @@
    // (Claude v192) disc reads since the previous phase, and for a create phase the slowest process creates (name ids: tools/procnames.py)
    static unsigned long long dvdT = 0, dvdB = 0; static unsigned dvdN = 0;
    const unsigned long long t = __atomic_load_n(&n3dsDvdTicks, __ATOMIC_RELAXED), b = __atomic_load_n(&n3dsDvdBytes, __ATOMIC_RELAXED);
-@@ -3365,11 +3388,25 @@
+@@ -3365,11 +3424,25 @@
  }
  extern "C" const char* n3dsStereoHelp(int on, int wide) { return n3ds_stereo::help(on != 0, wide != 0); }   // settings_model_3ds.h
  extern "C" void n3dsStereoExitMark(void) { n3ds_stereo::exitMark(); }   // (Claude RC100) main_3ds.cpp n3dsRestartGame
@@ -2479,7 +2592,7 @@
  extern "C" int n3dsStereoAvailable(void) { return n3ds_stereo::why.load() != int(n3ds_stereo::Why::Model); }
  extern "C" int n3dsUiMapGetSourceRect(int* left, int* top, int* width, int* height) __attribute__((weak));
  static bool g_mapRouteOpen = false;   // producer thread only
-@@ -3529,6 +3566,8 @@
+@@ -3529,6 +3602,8 @@
  uint64_t winStart = 0; uint32_t winTicks = 0, winPaints = 0, winForced = 0, winNotReady = 0, winKSum = 0;
  uint64_t sleptTicks = 0, writtenOff = 0, lagSum = 0, lagMax = 0;
  uint32_t gapHist[9] = {};
@@ -2488,7 +2601,7 @@
  bool ready(uint64_t now, int64_t horizon) {
    const uint32_t inflight = g_paintEndedN.load(std::memory_order_relaxed) - g_paintHandedN.load(std::memory_order_acquire);
    if (int32_t(inflight) <= 0) return true;   // (RC104) < 0: this tick's frame was handed over before the tick ended (early frame end)
-@@ -3581,7 +3620,7 @@
+@@ -3581,7 +3656,7 @@
      else if(g_perf.framePacing==3)cost=period+period/2;
      paint=paintBudget.decide(period,cost,r,forced,catchUp);
    } else paint=(r && gap>=need)||forced;
@@ -2497,7 +2610,7 @@
    if (forced && !r) ++winForced;
    ++gapHist[gap < 8 ? gap : 8];
    if (!cadence) adapt(gap);
-@@ -3598,6 +3637,7 @@
+@@ -3598,6 +3673,7 @@
    using namespace pacing;
    const int64_t period = int64_t(SYSCLOCK_ARM11 / 30);
    uint64_t now = svcGetSystemTick();
@@ -2505,7 +2618,7 @@
    if (!g_skipIdeal) g_skipIdeal = now;
    int64_t lag = int64_t(now - g_skipIdeal);
    if (lag < 0) {   // early: sleep to this tick's slot
-@@ -3641,6 +3681,7 @@
+@@ -3641,6 +3717,7 @@
              el, el > 0 ? 300.0 * 1000.0 / 30.0 / el * 100.0 : 0.0, winPaints, el > 0 ? winPaints * 1000.0 / el : 0.0, winKSum / 300.0,
              gapHist[1], gapHist[2], gapHist[3], gapHist[4], gapHist[5], gapHist[6] + gapHist[7] + gapHist[8],
              winForced, winNotReady, double(sleptTicks) * ms, double(lagSum) * ms / 300, double(lagMax) * ms, double(writtenOff) * ms);
@@ -2513,7 +2626,7 @@
      { extern uint64_t g_splitTicks[8]; const double k = ms / 300.0;
        n3dsLog("[game-split] per tick ms: painter %.2f, delete+create %.2f, execute %.2f, draw pass %.2f (decode-overlap wait %.2f), frame-end wait %.2f, depth-peek wait %.2f\n",
                double(g_splitTicks[0]) * k, double(g_splitTicks[1]) * k, double(g_splitTicks[2]) * k, double(g_splitTicks[3]) * k, double(g_splitTicks[4]) * k,
-@@ -3656,6 +3697,9 @@
+@@ -3656,6 +3733,9 @@
                  rm > 0 ? double((b - pB) >> 10) * 1000.0 / rm : 0.0, b >> 10, double(t) * ms); }
        pT = t; pB = b; pN = nn;
      }
@@ -2523,7 +2636,7 @@
      if(g_perf.paintFractional)n3dsLog("[pacing-budget] fractional on; credit %.2f ms (K above is the unused legacy estimate)\n",double(paintBudget.credit)*ms);
      {   // (Claude v123 diag) does the game's OS clock run at real speed? OSGetTime ticks are OS_TIMER_CLOCK (40.5 MHz)
        static int64_t osPrev = 0; static uint64_t sysPrev = 0; const int64_t os = OSGetTime();
-@@ -4032,12 +4076,16 @@
+@@ -4032,12 +4112,16 @@
    if (!path) return;
    const char* p = path;
    if (std::strncmp(p, "sdmc:", 5) == 0) p += 5;

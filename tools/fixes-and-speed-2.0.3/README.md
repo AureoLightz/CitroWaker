@@ -53,3 +53,15 @@ in it are those of the work machine).
 
 Looked at and left out: remembered foliage matrices (about 0.1 ms, three hot loops lose their profile), lazily written primitive runs (`GxRetainer::match` loses its profile), GPU changes (nothing
 provable; in the heavy Outset windows the renderer does not wait for the GPU). None of this section has been measured on a console.
+
+## Cache store instead of cache flush, and room for the first frame at Outset
+
+- **Cache store** (`n3ds/citro3d/source/texture.c`, `renderqueue.c`, boot test `cachetest::tryStore` in `n3ds/src/gpu_3ds.cpp`).
+  `svcFlushProcessDataCache` on 16 KB or more empties the L1 data cache of all four cores and drops the range from the L2 cache line by line.
+  Data the GPU only reads needs just the clean, because the kernel sets the L2 cache to write-through. Such ranges, and command lists of 16 KB or
+  more, now use `svcStoreProcessDataCache`; the last 32 bytes still get the full flush, which ends with the L2 controller's sync. Smaller ranges
+  are unchanged. At start the copy engine reads test data back; one wrong byte turns the store off. `log.txt`: `[cache-store] on`, with both
+  timings. Estimate, not measured on a console: up to 0.7-2 ms per heavy frame on the render core, plus fewer cache misses on the others.
+  `N3DS_CACHE_STORE=1`: not for command lists. `N3DS_CACHE_STORE=0`: old behaviour.
+- **Vertex arena** 3.5 MB -> 6 MB when at least 24 MB of extra linear memory is there. A 2.0.1 log from Outset shows it full for one frame:
+  four draws and a screen copy were missing.
