@@ -70,3 +70,11 @@ provable; in the heavy Outset windows the renderer does not wait for the GPU). N
 - `cache-store-test/`: the real boot test and flush function against a memory where chosen lines do not arrive; it must switch the store off.
 - **Code layout** (`n3ds/link/3dsx_order.ld`). Every listed function starts on a 32-byte cache line; 396 renderer and decoder functions join the
   list. Only positions change. Estimate 0.05-0.1 ms per tick, from a model.
+
+## A start-up restart that never comes
+
+When the console gives the title less than 178 MB, it asks the system for one restart and waited for it without end, on a black screen with HOME
+dead. Now the bottom screen says so; after 20 s it says what to do and START closes. The two "not enough memory" exits also ran the
+game's global destructors, which read unmapped memory; they use `_exit` now. Tested in the emulator with `N3DS_TEST_STUCK_RESTART` set to 1 (it
+acts as if the restart was accepted and never came), once from the start and once with the marker file of an earlier try present. Not known to be
+the cause of the black screen a 2.0.2 player reported: after one stuck restart 2.0.2 should show its memory message on the next launch.

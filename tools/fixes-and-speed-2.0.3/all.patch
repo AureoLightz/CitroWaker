@@ -8341,7 +8341,90 @@
  // d_s_play.cpp, every tick of a play scene. flags: 1 event, 2 fade, 4 menu over the game, 8 photo mode
  extern "C" void n3dsGovernorScene(const char* stage, int room, int flags) {
    uint32_t h = 2166136261u; for (int i = 0; i < 8 && stage[i]; ++i) h = (h ^ uint8_t(stage[i])) * 16777619u;
-@@ -1398,6 +1417,38 @@
+@@ -1058,6 +1077,33 @@
+   installRendererLogs();
+   n3dsLog("[log] logging switched on in Settings\n");
+ }
++// (Claude 2.0.3) start-up restarts for more memory (the system applies the memory mode only then). A restart the system accepted and never did
++// left a black screen for ever, HOME dead (console report, 2.0.2). Now the bottom screen says what happens, and after 20 s the caller goes on to
++// its error message.
++#ifndef N3DS_TEST_STUCK_RESTART
++#define N3DS_TEST_STUCK_RESTART 0   // 1 (emulator test): as if the console gave too little memory and the restart never came
++#endif
++void n3dsRestartNotice(void) {
++  printf("\x1b[2J\x1b[10;1H CitroWaker needs more memory.\n Restarting the console once...\n\n If nothing happens for 30 seconds,\n hold POWER to turn it off, then start\n CitroWaker from the HOME Menu.\n");
++  gfxFlushBuffers();
++  gspWaitForVBlank();
++}
++void n3dsRestartWait(void) {
++  for (int i = 0; i < 200; i++) svcSleepThread(100000000LL);
++  n3dsLog("[3ds] the system accepted the restart but did not do it in 20 s\n");
++  if (g_log) std::fflush(g_log);
++  // Our own text, not the system's error window: that is another program the system would have to start in the middle of a restart.
++  // The marker file stays, so the next launch does not try the restart again: it starts, or says what is missing.
++  printf("\x1b[2J\x1b[8;1H The console did not restart.\n\n CitroWaker needs 178 MB of memory and\n did not get it.\n\n Hold POWER until the console is off,\n turn it on and start CitroWaker from\n the HOME Menu.\n\n START: close\n");
++  while (aptMainLoop()) {
++    hidScanInput();
++    if (hidKeysDown() & KEY_START) break;
++    gfxFlushBuffers();
++    gspWaitForVBlank();
++  }
++  gfxExit();
++  _exit(0);   // not exit: the game's global destructors crash when the game never started
++}
+ int n3dsInit(void) {
+   LightLock_Init(&g_logLock);
+   LightLock_Init(&g_logFileLock);
+@@ -1138,7 +1184,7 @@
+   u64 programId = 0;
+   if (hwTest < 0 && isNew && R_SUCCEEDED(APT_GetProgramID(&programId)) && programId == mode3TitleId) {
+     const char* const marker = N3DS_ROOT "/memreboot-178.txt";
+-    if (osGetMemRegionSize(MEMREGION_APPLICATION) < dev1MemorySize) {
++    if (N3DS_TEST_STUCK_RESTART || osGetMemRegionSize(MEMREGION_APPLICATION) < dev1MemorySize) {
+       FILE* previous = std::fopen(marker, "r");
+       if (previous) {
+         std::fclose(previous);
+@@ -1147,8 +1193,9 @@
+         if (R_SUCCEEDED(nsInit())) {
+           n3dsLog("[3ds] restarting the 178 MiB title in New 3DS Dev1 memory mode\n");
+           if (g_log) std::fflush(g_log);
+-          const Result reboot = NS_RebootToTitle(MEDIATYPE_SD, programId, dev1MemoryType);
+-          if (R_SUCCEEDED(reboot)) for (;;) svcSleepThread(100000000LL);
++          n3dsRestartNotice();
++          const Result reboot = N3DS_TEST_STUCK_RESTART ? 0 : NS_RebootToTitle(MEDIATYPE_SD, programId, dev1MemoryType);
++          if (R_SUCCEEDED(reboot)) n3dsRestartWait();
+           nsExit();
+           n3dsLog("[3ds] Dev1 restart request failed: %08lx\n", (unsigned long)reboot);
+         }
+@@ -1160,7 +1207,7 @@
+       uiLanguageInit();
+       errorText(&error, n3ds_text::tr("The console did not give CitroWaker the memory it needs (178 MB). Turn the console fully off and on, then start CitroWaker from the HOME Menu."));
+       errorDisp(&error);
+-      std::exit(0);
++      _exit(0);   // (Claude 2.0.3) was std::exit: the game's global destructors read unmapped memory when the game never started
+     }
+     std::remove(marker);
+   }
+@@ -1176,7 +1223,8 @@
+       if (FILE* w = std::fopen(kMemReboot, "w")) { std::fputs("1\n", w); std::fclose(w); }
+       n3dsLog("[3ds] only %lu MB heap: restarting into this title with the 124 MB memory mode\n", (unsigned long)(__ctru_heap_size >> 20));
+       if (g_log) std::fflush(g_log);
+-      if (R_SUCCEEDED(NS_RebootToTitle(MEDIATYPE_SD, tid, 6))) for (;;) svcSleepThread(100000000LL);
++      n3dsRestartNotice();
++      if (R_SUCCEEDED(NS_RebootToTitle(MEDIATYPE_SD, tid, 6))) n3dsRestartWait();
+       n3dsLog("[3ds] restart request refused\n");
+     }
+     std::remove(kMemReboot);
+@@ -1188,7 +1236,7 @@
+                   "Start CitroWaker from the HOME Menu (install CitroWaker.cia with FBI), not from the Homebrew Launcher, and close any "
+                   "other open game or app first."), (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 20));
+     errorConf e; errorInit(&e, ERROR_TEXT_WORD_WRAP, CFG_LANGUAGE_EN); errorText(&e, msg); errorDisp(&e);
+-    std::exit(0);
++    _exit(0);
+   }
+   if (hwTest < 0) { FILE* m = std::fopen(kMemReboot, "r"); if (m) { std::fclose(m); std::remove(kMemReboot); n3dsLog("[3ds] memory-mode restart worked\n"); } }
+   // (Claude) Console diagnosis: for the first two minutes a thread on core 2 logs every 2 s how far the game got, so a freeze on real hardware
+@@ -1398,6 +1446,38 @@
    else n3dsLog("[cache-test] keeping L2 off\n");
    ptmSysmExit();
  }
@@ -8380,7 +8463,7 @@
  }  // namespace cachetest
  
  void n3dsDepthPeekService(void);   // (Claude v176) deferred depth peeks (defined below n3dsReadClearDepth)
-@@ -1494,6 +1545,7 @@
+@@ -1494,6 +1574,7 @@
        (unsigned long)q[7], (unsigned long)q[8], (unsigned long)q[9], (unsigned long)q[10], (unsigned long)q[11]);
    else n3dsLog("[gpu] GPU registers are not read (v158)\n");
    cachetest::runAndFix();   // (Claude v101)
@@ -8388,7 +8471,7 @@
    if (const char* v = std::getenv("N3DS_CORE_PROBE"); v && *v == '1') coreprobe::run("boot");   // (Claude v94) "[core-probe]": per-core speed (core 3 = FIFO worker, core 2 = renderer); v216: opt-in, it cost ~2 s of every boot on the console (3 cores x 3 reps x ~190 ms)
    if (std::getenv("N3DS_DEPTH_PROBE")) depthprobe::run();   // (Claude v85) "[depth-probe]" lines; v90: only on request (env.txt N3DS_DEPTH_PROBE=1), its findings are in pipeline.h
    if (g_perf.wide800) {   // (Claude v158) 800px mode: the New 3DS top screen's 800x240 wide mode
-@@ -2453,7 +2505,7 @@
+@@ -2453,7 +2534,7 @@
    uiLanguageInit();   // (Claude RC92)
    if(bigCacheHeapExtra()>=(16u<<20)){g_perf.replayKb=std::max(g_perf.replayKb,16384);g_perf.retainKb=std::max(g_perf.retainKb,8192);}   // (Claude v239) Dev1 heap
    if(bigLinearExtra()>=(8u<<20))g_perf.residentKb=std::max(g_perf.residentKb,6144);   // (Claude v239) Dev1 linear: resident geometry 2 -> 6 MiB
@@ -8397,7 +8480,7 @@
    citro_settings::fpsEnabled.store(g_perf.frameCounter,std::memory_order_relaxed);
    { const char* o=std::getenv("N3DS_PROF_ORIGIN"); g_gxOriginProf = o && o[0]=='1'; }
    {   // (Claude v148x) direct SVC cache flushes (citro3d texture.c C3Dx_FlushDataCache): the CIA's exheader grants SVC 0x54; the .3dsx (Homebrew
-@@ -3158,11 +3210,15 @@
+@@ -3158,11 +3239,15 @@
  // (Claude v176) [game-split]: game-thread time per phase (f_pc_manager.cpp 0-3; 4 decode-overlap wait, 5 frame-end wait (aurora_3ds.cpp),
  // 6 depth-peek wait), logged per tick beside [pacing] every 300 ticks. Always on: two clock reads per phase.
  uint64_t g_splitTicks[8];
@@ -8413,7 +8496,7 @@
    // (Claude v192) disc reads since the previous phase, and for a create phase the slowest process creates (name ids: tools/procnames.py)
    static unsigned long long dvdT = 0, dvdB = 0; static unsigned dvdN = 0;
    const unsigned long long t = __atomic_load_n(&n3dsDvdTicks, __ATOMIC_RELAXED), b = __atomic_load_n(&n3dsDvdBytes, __ATOMIC_RELAXED);
-@@ -3365,11 +3421,25 @@
+@@ -3365,11 +3450,25 @@
  }
  extern "C" const char* n3dsStereoHelp(int on, int wide) { return n3ds_stereo::help(on != 0, wide != 0); }   // settings_model_3ds.h
  extern "C" void n3dsStereoExitMark(void) { n3ds_stereo::exitMark(); }   // (Claude RC100) main_3ds.cpp n3dsRestartGame
@@ -8440,7 +8523,7 @@
  extern "C" int n3dsStereoAvailable(void) { return n3ds_stereo::why.load() != int(n3ds_stereo::Why::Model); }
  extern "C" int n3dsUiMapGetSourceRect(int* left, int* top, int* width, int* height) __attribute__((weak));
  static bool g_mapRouteOpen = false;   // producer thread only
-@@ -3529,6 +3599,8 @@
+@@ -3529,6 +3628,8 @@
  uint64_t winStart = 0; uint32_t winTicks = 0, winPaints = 0, winForced = 0, winNotReady = 0, winKSum = 0;
  uint64_t sleptTicks = 0, writtenOff = 0, lagSum = 0, lagMax = 0;
  uint32_t gapHist[9] = {};
@@ -8449,7 +8532,7 @@
  bool ready(uint64_t now, int64_t horizon) {
    const uint32_t inflight = g_paintEndedN.load(std::memory_order_relaxed) - g_paintHandedN.load(std::memory_order_acquire);
    if (int32_t(inflight) <= 0) return true;   // (RC104) < 0: this tick's frame was handed over before the tick ended (early frame end)
-@@ -3581,7 +3653,7 @@
+@@ -3581,7 +3682,7 @@
      else if(g_perf.framePacing==3)cost=period+period/2;
      paint=paintBudget.decide(period,cost,r,forced,catchUp);
    } else paint=(r && gap>=need)||forced;
@@ -8458,7 +8541,7 @@
    if (forced && !r) ++winForced;
    ++gapHist[gap < 8 ? gap : 8];
    if (!cadence) adapt(gap);
-@@ -3598,6 +3670,7 @@
+@@ -3598,6 +3699,7 @@
    using namespace pacing;
    const int64_t period = int64_t(SYSCLOCK_ARM11 / 30);
    uint64_t now = svcGetSystemTick();
@@ -8466,7 +8549,7 @@
    if (!g_skipIdeal) g_skipIdeal = now;
    int64_t lag = int64_t(now - g_skipIdeal);
    if (lag < 0) {   // early: sleep to this tick's slot
-@@ -3641,6 +3714,7 @@
+@@ -3641,6 +3743,7 @@
              el, el > 0 ? 300.0 * 1000.0 / 30.0 / el * 100.0 : 0.0, winPaints, el > 0 ? winPaints * 1000.0 / el : 0.0, winKSum / 300.0,
              gapHist[1], gapHist[2], gapHist[3], gapHist[4], gapHist[5], gapHist[6] + gapHist[7] + gapHist[8],
              winForced, winNotReady, double(sleptTicks) * ms, double(lagSum) * ms / 300, double(lagMax) * ms, double(writtenOff) * ms);
@@ -8474,7 +8557,7 @@
      { extern uint64_t g_splitTicks[8]; const double k = ms / 300.0;
        n3dsLog("[game-split] per tick ms: painter %.2f, delete+create %.2f, execute %.2f, draw pass %.2f (decode-overlap wait %.2f), frame-end wait %.2f, depth-peek wait %.2f\n",
                double(g_splitTicks[0]) * k, double(g_splitTicks[1]) * k, double(g_splitTicks[2]) * k, double(g_splitTicks[3]) * k, double(g_splitTicks[4]) * k,
-@@ -3656,6 +3730,9 @@
+@@ -3656,6 +3759,9 @@
                  rm > 0 ? double((b - pB) >> 10) * 1000.0 / rm : 0.0, b >> 10, double(t) * ms); }
        pT = t; pB = b; pN = nn;
      }
@@ -8484,7 +8567,7 @@
      if(g_perf.paintFractional)n3dsLog("[pacing-budget] fractional on; credit %.2f ms (K above is the unused legacy estimate)\n",double(paintBudget.credit)*ms);
      {   // (Claude v123 diag) does the game's OS clock run at real speed? OSGetTime ticks are OS_TIMER_CLOCK (40.5 MHz)
        static int64_t osPrev = 0; static uint64_t sysPrev = 0; const int64_t os = OSGetTime();
-@@ -4032,12 +4109,16 @@
+@@ -4032,12 +4138,16 @@
    if (!path) return;
    const char* p = path;
    if (std::strncmp(p, "sdmc:", 5) == 0) p += 5;
@@ -8531,7 +8614,15 @@
  extern "C" const char* n3dsBuildTag(void) { return N3DS_BUILD_TAG; }   // (Claude RC95) report_3ds.h
  namespace {
  alignas(8) uint8_t s_crashStack[0x4000];
-@@ -321,7 +325,7 @@
+@@ -304,6 +308,7 @@
+   return h;
+ }
+ 
++extern "C" { void n3dsRestartNotice(void); void n3dsRestartWait(void); }   // gpu_3ds.cpp
+ int main(int, char**) {
+   n3dsInit();
+   std::set_terminate([] { __builtin_trap(); });   // (Claude RC93) an uncaught C++ exception closed the game without a word: now an undefined instruction, so crash.txt
+@@ -321,7 +326,7 @@
      n3dsLog("[cpu-mode] New3DS speedup 1 requested clock/L2 3 service %08lx configure %08lx\n",(unsigned long)cpuServiceResult,(unsigned long)cpuConfigureResult);
    }else n3dsLog("[cpu-mode] New3DS check %08lx result %d\n",(unsigned long)cpuModelResult,int(cpuIsNew));
  
@@ -8540,7 +8631,19 @@
    {   // (Claude v148z) the file select formats save times with this (v148y and older: libstdc++ tz database -> data abort on the console)
      struct CalT { int sec, min, hour, mday, mon, year, wday, yday, msec, usec; } t{};
      OSTicksToCalendarTime(OSGetTime(), &t);
-@@ -470,6 +474,32 @@
+@@ -345,9 +350,10 @@
+         // A full reboot into the title makes the system apply its memory mode (an APT application jump, what FBI's "launch" uses, keeps the
+         // current 64 MB mode). _exit, not return: the game's global destructors must not run before the game was ever set up (they crash).
+         if (R_SUCCEEDED(nsInit())) {
++          n3dsRestartNotice();
+           const Result rr = NS_RebootToTitle(MEDIATYPE_SD, tid, 6);   // application memory type 6 = the New 3DS 124 MB layout
+           n3dsLog("[3ds] NS_RebootToTitle %08lx\n", (unsigned long)rr);
+-          if (R_SUCCEEDED(rr)) for (;;) svcSleepThread(100000000LL);
++          if (R_SUCCEEDED(rr)) n3dsRestartWait();
+           nsExit();
+         } else n3dsLog("[3ds] ns:s not available\n");
+         aptSetChainloader(tid, MEDIATYPE_SD);
+@@ -470,6 +476,32 @@
      }
      std::fclose(f);
    }
@@ -8573,7 +8676,7 @@
    setenv("COS_DISC", discPath, 0);
    n3dsRaStart();   // (Claude RC94) RetroAchievements: reads its .ini; a thread only when switched on
    setenv("COS_PERF_LOG", "0", 0); n3ds_prof::readEnabled();   // N3DS_PROF_GAME (prof_game.h)
-@@ -481,7 +511,7 @@
+@@ -481,7 +513,7 @@
    if (stat(std::getenv("COS_DISC") ? std::getenv("COS_DISC") : discPath, &st) != 0) {
      // (Claude RC100) this text went through n3dsLog: with logging off (the default since RC50) the player saw two black screens
      n3dsLog("[disc] no disc image at %s\n", discPath);
@@ -8582,7 +8685,7 @@
      gfxExit();
      _exit(1);   // (not return: the game's global destructors crash when the game never started)
    }
-@@ -492,7 +522,7 @@
+@@ -492,7 +524,7 @@
      if (stat("sdmc:/3ds/dspfirm.cdc", &ds) == 0) std::remove(told);
      else if (stat(told, &ds) != 0) {
        if (FILE* f = std::fopen(told, "w")) { std::fputs("shown\n", f); std::fclose(f); }
