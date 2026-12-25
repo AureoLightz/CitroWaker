@@ -27,3 +27,8 @@ records it could make without much guessing. Merge them before building:
 `llvm-profdata merge n3ds/pgo/ww.profdata profile/carried-over.txt -o n3ds/pgo/ww.profdata.new`, then replace the old file.
 Still without a profile: `daSea_packet_c::draw`, `J3DGetKeyFrameInterpolationS`, `getEventIdx`, `cCcS::Move`, `J3DGDSetFog` and a few rare ones.
 A new `N3DS_PGO=gen` training run on a console would replace all of this.
+
+**Stereo 3D (400px).** The right eye takes 11 full-screen texture reads a frame at full slider, not 14, and 512 KB less memory. `N3DS_STEREO_LEAN=0`: old.
+`stereo-test/` draws made-up scenes both ways in an emulator: 48 cases, no pixel differs. Not measured on a console.
+
+**Name table.** `dStage_searchName` remembers its answers (`N3DS_NAME_MEMO=0`: always scan).
