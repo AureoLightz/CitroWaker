@@ -38,3 +38,7 @@ counters so far to `/3ds/ww3ds/ww.profraw` every minute and at the end, and alwa
 
 **Less depth in stereo 3D.** 5 pixels at full slider, not 10 (`N3DS_STEREO_PX=10`: old). The filled strips beside near things and at the left edge are as wide as the shift.
 `stereo-test/half_depth.cpp`: full slider now equals the old picture at half slider, 48 cases, no pixel differs.
+
+**Hold 30 FPS remembers stages.** What each stage or room needed is written to `/3ds/ww3ds/detail_memory.bin` when the game is closed normally and read at the next start, so a
+heavy place starts with the detail it ended with. A 2.0.1 console log showed about 4 s at 12 fps on arriving at Outset while this was learned again.
+Average speed afterwards is unchanged. `N3DS_HOLD_MEMORY=0`: old. `governor-test/` checks the logic on a PC (`g++ -std=c++20 -I<n3ds/src> main.cpp`); not yet run on a console.

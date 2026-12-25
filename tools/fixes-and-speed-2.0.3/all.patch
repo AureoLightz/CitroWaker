@@ -1966,9 +1966,76 @@
 +}
 +}  // namespace pick
 +}  // namespace n3ds_disc
+--- a/n3ds/src/governor_3ds.h
++++ b/n3ds/src/governor_3ds.h
+@@ -47,6 +47,22 @@
+   unsigned pumps = 0;      // a step needed again within 20 s of going back (log, test)
+   void clear() { *this = Governor{}; }
+   void restartWindow() { open_ = false; }
++  // What each stage needed, kept from one session to the next (gpu_3ds.cpp writes it at the end): without it every session relearned a heavy stage,
++  // 4 s at 12 fps on Outset (console log, 2.0.1). Pairs of place and mask, the oldest first; the stage being played counts with its steps of now.
++  static constexpr int kSaved = 24;
++  int save(uint32_t (*out)[2]) const {
++    int n = 0; bool now = false;
++    for (unsigned i = 0; i < 24; ++i) {
++      const Memory& e = memory_[(next_ + i) % 24];
++      if (!e.place) continue;
++      out[n][0] = e.place; out[n++][1] = e.place == place_ ? mask : e.mask; now |= e.place == place_;
++    }
++    if (place_ && !now) { if (n == kSaved) { for (int i = 1; i < n; ++i) { out[i - 1][0] = out[i][0]; out[i - 1][1] = out[i][1]; } --n; } out[n][0] = place_; out[n++][1] = mask; }
++    return n;
++  }
++  void load(const uint32_t (*in)[2], int n) {
++    for (int i = 0; i < n && i < kSaved; ++i) if (in[i][0]) remember(in[i][0], in[i][1] & (bit(kSteps) - 1));
++  }
+ 
+   // the steps in force
+   uint32_t tick(const Input& in) {
 --- a/n3ds/src/gpu_3ds.cpp
 +++ b/n3ds/src/gpu_3ds.cpp
-@@ -2453,7 +2453,7 @@
+@@ -311,6 +311,24 @@
+   waveShare.store(glide(std::min(waveShare.load(std::memory_order_relaxed), wavesOwn), std::min(waves, wavesOwn), jump), std::memory_order_relaxed);
+   blurCover.store(glide(std::min(blurCover.load(std::memory_order_relaxed), blurOwn), std::min(blur, blurOwn), jump), std::memory_order_relaxed);
+ }
++// The governor's memory of each stage, from one session to the next. Only for the same resolution. N3DS_HOLD_MEMORY=0: off
++static constexpr const char* kMemoryPath = N3DS_ROOT "/detail_memory.bin";
++static bool memoryOn() { static const bool v = [] { const char* e = std::getenv("N3DS_HOLD_MEMORY"); return !(e && *e == '0'); }(); return v; }
++struct MemoryFile { uint32_t magic, wide, count, sum; uint32_t e[Governor::kSaved][2]; };
++static uint32_t memorySum(const MemoryFile& m) { uint32_t h = 2166136261u ^ m.wide ^ m.count << 8; for (const auto& p : m.e) for (uint32_t w : p) h = (h ^ w) * 16777619u; return h; }
++static void memoryLoad() {
++  if (!memoryOn()) return;
++  MemoryFile m{}; FILE* f = std::fopen(kMemoryPath, "rb"); if (!f) return;
++  const bool ok = std::fread(&m, sizeof m, 1, f) == 1; std::fclose(f);
++  if (!ok || m.magic != 0x314D4443u || m.wide != uint32_t(TH == 800) || m.count > uint32_t(Governor::kSaved) || m.sum != memorySum(m)) return;
++  governor.load(m.e, int(m.count)); n3dsLog("[governor] %lu places remembered from the last session\n", (unsigned long)m.count);
++}
++static void memorySave() {   // main thread, at the end: the game no longer ticks
++  if (!memoryOn() || !wanted.load(std::memory_order_relaxed)) return;
++  MemoryFile m{}; m.magic = 0x314D4443u; m.wide = TH == 800; m.count = uint32_t(governor.save(m.e)); m.sum = memorySum(m);
++  if (!m.count) return;
++  if (FILE* f = std::fopen(kMemoryPath, "wb")) { const bool ok = std::fwrite(&m, sizeof m, 1, f) == 1; if (std::fclose(f) != 0 || !ok) std::remove(kMemoryPath); }
++}
+ static void tick() {   // game thread, first thing in a logic tick
+   static const int env = [] { const char* v = std::getenv("N3DS_HOLD_FPS"); return v && (*v == '0' || *v == '1') ? *v - '0' : -1; }();
+   const bool want = env >= 0 ? env == 1 : g_perf.holdFps;
+@@ -321,7 +339,7 @@
+     waveShare.store(256, std::memory_order_relaxed); blurCover.store(256, std::memory_order_relaxed);
+     castersNow = 0; scene.told = false; return;
+   }
+-  if (!wanted.exchange(true)) n3dsLog("[governor] on\n");
++  if (!wanted.exchange(true)) { n3dsLog("[governor] on\n"); memoryLoad(); }
+   {   // game core time of the last tick without its waits; the [game-split] log clears the totals every 300 ticks
+     const uint64_t work = g_splitTicks[0] + g_splitTicks[1] + g_splitTicks[2] + g_splitTicks[3], idle = g_splitTicks[4] + g_splitTicks[5] + g_splitTicks[6];
+     const uint64_t now = work > idle ? work - idle : 0;
+@@ -368,6 +386,7 @@
+             double(governor.cost[0]), double(governor.cost[1]), double(governor.cost[2]), double(governor.cost[3]), double(governor.interval));
+ }
+ }  // namespace govern
++extern "C" void n3dsGovernorSave(void) { govern::memorySave(); }
+ // d_s_play.cpp, every tick of a play scene. flags: 1 event, 2 fade, 4 menu over the game, 8 photo mode
+ extern "C" void n3dsGovernorScene(const char* stage, int room, int flags) {
+   uint32_t h = 2166136261u; for (int i = 0; i < 8 && stage[i]; ++i) h = (h ^ uint8_t(stage[i])) * 16777619u;
+@@ -2453,7 +2472,7 @@
    uiLanguageInit();   // (Claude RC92)
    if(bigCacheHeapExtra()>=(16u<<20)){g_perf.replayKb=std::max(g_perf.replayKb,16384);g_perf.retainKb=std::max(g_perf.retainKb,8192);}   // (Claude v239) Dev1 heap
    if(bigLinearExtra()>=(8u<<20))g_perf.residentKb=std::max(g_perf.residentKb,6144);   // (Claude v239) Dev1 linear: resident geometry 2 -> 6 MiB
@@ -1977,7 +2044,7 @@
    citro_settings::fpsEnabled.store(g_perf.frameCounter,std::memory_order_relaxed);
    { const char* o=std::getenv("N3DS_PROF_ORIGIN"); g_gxOriginProf = o && o[0]=='1'; }
    {   // (Claude v148x) direct SVC cache flushes (citro3d texture.c C3Dx_FlushDataCache): the CIA's exheader grants SVC 0x54; the .3dsx (Homebrew
-@@ -3158,11 +3158,15 @@
+@@ -3158,11 +3177,15 @@
  // (Claude v176) [game-split]: game-thread time per phase (f_pc_manager.cpp 0-3; 4 decode-overlap wait, 5 frame-end wait (aurora_3ds.cpp),
  // 6 depth-peek wait), logged per tick beside [pacing] every 300 ticks. Always on: two clock reads per phase.
  uint64_t g_splitTicks[8];
@@ -1993,7 +2060,7 @@
    // (Claude v192) disc reads since the previous phase, and for a create phase the slowest process creates (name ids: tools/procnames.py)
    static unsigned long long dvdT = 0, dvdB = 0; static unsigned dvdN = 0;
    const unsigned long long t = __atomic_load_n(&n3dsDvdTicks, __ATOMIC_RELAXED), b = __atomic_load_n(&n3dsDvdBytes, __ATOMIC_RELAXED);
-@@ -3365,11 +3369,25 @@
+@@ -3365,11 +3388,25 @@
  }
  extern "C" const char* n3dsStereoHelp(int on, int wide) { return n3ds_stereo::help(on != 0, wide != 0); }   // settings_model_3ds.h
  extern "C" void n3dsStereoExitMark(void) { n3ds_stereo::exitMark(); }   // (Claude RC100) main_3ds.cpp n3dsRestartGame
@@ -2020,7 +2087,7 @@
  extern "C" int n3dsStereoAvailable(void) { return n3ds_stereo::why.load() != int(n3ds_stereo::Why::Model); }
  extern "C" int n3dsUiMapGetSourceRect(int* left, int* top, int* width, int* height) __attribute__((weak));
  static bool g_mapRouteOpen = false;   // producer thread only
-@@ -3529,6 +3547,8 @@
+@@ -3529,6 +3566,8 @@
  uint64_t winStart = 0; uint32_t winTicks = 0, winPaints = 0, winForced = 0, winNotReady = 0, winKSum = 0;
  uint64_t sleptTicks = 0, writtenOff = 0, lagSum = 0, lagMax = 0;
  uint32_t gapHist[9] = {};
@@ -2029,7 +2096,7 @@
  bool ready(uint64_t now, int64_t horizon) {
    const uint32_t inflight = g_paintEndedN.load(std::memory_order_relaxed) - g_paintHandedN.load(std::memory_order_acquire);
    if (int32_t(inflight) <= 0) return true;   // (RC104) < 0: this tick's frame was handed over before the tick ended (early frame end)
-@@ -3581,7 +3601,7 @@
+@@ -3581,7 +3620,7 @@
      else if(g_perf.framePacing==3)cost=period+period/2;
      paint=paintBudget.decide(period,cost,r,forced,catchUp);
    } else paint=(r && gap>=need)||forced;
@@ -2038,7 +2105,7 @@
    if (forced && !r) ++winForced;
    ++gapHist[gap < 8 ? gap : 8];
    if (!cadence) adapt(gap);
-@@ -3598,6 +3618,7 @@
+@@ -3598,6 +3637,7 @@
    using namespace pacing;
    const int64_t period = int64_t(SYSCLOCK_ARM11 / 30);
    uint64_t now = svcGetSystemTick();
@@ -2046,7 +2113,7 @@
    if (!g_skipIdeal) g_skipIdeal = now;
    int64_t lag = int64_t(now - g_skipIdeal);
    if (lag < 0) {   // early: sleep to this tick's slot
-@@ -3641,6 +3662,7 @@
+@@ -3641,6 +3681,7 @@
              el, el > 0 ? 300.0 * 1000.0 / 30.0 / el * 100.0 : 0.0, winPaints, el > 0 ? winPaints * 1000.0 / el : 0.0, winKSum / 300.0,
              gapHist[1], gapHist[2], gapHist[3], gapHist[4], gapHist[5], gapHist[6] + gapHist[7] + gapHist[8],
              winForced, winNotReady, double(sleptTicks) * ms, double(lagSum) * ms / 300, double(lagMax) * ms, double(writtenOff) * ms);
@@ -2054,7 +2121,7 @@
      { extern uint64_t g_splitTicks[8]; const double k = ms / 300.0;
        n3dsLog("[game-split] per tick ms: painter %.2f, delete+create %.2f, execute %.2f, draw pass %.2f (decode-overlap wait %.2f), frame-end wait %.2f, depth-peek wait %.2f\n",
                double(g_splitTicks[0]) * k, double(g_splitTicks[1]) * k, double(g_splitTicks[2]) * k, double(g_splitTicks[3]) * k, double(g_splitTicks[4]) * k,
-@@ -3656,6 +3678,9 @@
+@@ -3656,6 +3697,9 @@
                  rm > 0 ? double((b - pB) >> 10) * 1000.0 / rm : 0.0, b >> 10, double(t) * ms); }
        pT = t; pB = b; pN = nn;
      }
@@ -2064,7 +2131,7 @@
      if(g_perf.paintFractional)n3dsLog("[pacing-budget] fractional on; credit %.2f ms (K above is the unused legacy estimate)\n",double(paintBudget.credit)*ms);
      {   // (Claude v123 diag) does the game's OS clock run at real speed? OSGetTime ticks are OS_TIMER_CLOCK (40.5 MHz)
        static int64_t osPrev = 0; static uint64_t sysPrev = 0; const int64_t os = OSGetTime();
-@@ -4032,12 +4057,16 @@
+@@ -4032,12 +4076,16 @@
    if (!path) return;
    const char* p = path;
    if (std::strncmp(p, "sdmc:", 5) == 0) p += 5;
@@ -2094,7 +2161,15 @@
  extern "C" void n3dsShowError(const char* text);   // gpu_3ds.cpp: the system's message window, only before the renderer is up
  int n3dsPhotoStateNow(){return n3dsPhotoState();}
  void n3dsStereoMarkNow(){n3dsStereoExitMark();}
-@@ -235,7 +238,7 @@
+@@ -133,6 +136,7 @@
+   if(__atomic_exchange_n(&entered,1,__ATOMIC_ACQ_REL)){n3dsLog("[exit] second exit request from thread %lu ignored\n",(unsigned long)caller);for(;;)svcSleepThread(1000000000LL);}
+   n3dsLog("[exit] exit path on thread %lu\n",(unsigned long)caller);
+   userAppExit();
++  { extern void n3dsGovernorSave(void); n3dsGovernorSave(); }   // what each stage needed (Hold 30 FPS)
+   exitThreadReport();
+   // (Claude v247) RC11 console: closing the 178 MiB title and starting any other title crashed the console every time. That title restarts
+   // the system into the New 3DS Dev1 memory layout (type 7), and a normal close leaves the HOME Menu running in it (sources: the HOME Menu
+@@ -235,7 +239,7 @@
  // Env N3DS_CRASH_HANDLER=0 leaves faults to the system (Luma's exception screen).
  extern "C" const char* n3dsHitchStage(void);
  extern "C" const char* n3dsSettingsTrail(void);   // (Claude RC93) gpu_3ds.cpp: how far Settings got
@@ -2103,7 +2178,7 @@
  extern "C" const char* n3dsBuildTag(void) { return N3DS_BUILD_TAG; }   // (Claude RC95) report_3ds.h
  namespace {
  alignas(8) uint8_t s_crashStack[0x4000];
-@@ -321,7 +324,7 @@
+@@ -321,7 +325,7 @@
      n3dsLog("[cpu-mode] New3DS speedup 1 requested clock/L2 3 service %08lx configure %08lx\n",(unsigned long)cpuServiceResult,(unsigned long)cpuConfigureResult);
    }else n3dsLog("[cpu-mode] New3DS check %08lx result %d\n",(unsigned long)cpuModelResult,int(cpuIsNew));
  
@@ -2112,7 +2187,7 @@
    {   // (Claude v148z) the file select formats save times with this (v148y and older: libstdc++ tz database -> data abort on the console)
      struct CalT { int sec, min, hour, mday, mon, year, wday, yday, msec, usec; } t{};
      OSTicksToCalendarTime(OSGetTime(), &t);
-@@ -470,6 +473,32 @@
+@@ -470,6 +474,32 @@
      }
      std::fclose(f);
    }
@@ -2145,7 +2220,7 @@
    setenv("COS_DISC", discPath, 0);
    n3dsRaStart();   // (Claude RC94) RetroAchievements: reads its .ini; a thread only when switched on
    setenv("COS_PERF_LOG", "0", 0); n3ds_prof::readEnabled();   // N3DS_PROF_GAME (prof_game.h)
-@@ -481,7 +510,7 @@
+@@ -481,7 +511,7 @@
    if (stat(std::getenv("COS_DISC") ? std::getenv("COS_DISC") : discPath, &st) != 0) {
      // (Claude RC100) this text went through n3dsLog: with logging off (the default since RC50) the player saw two black screens
      n3dsLog("[disc] no disc image at %s\n", discPath);
@@ -2154,7 +2229,7 @@
      gfxExit();
      _exit(1);   // (not return: the game's global destructors crash when the game never started)
    }
-@@ -492,7 +521,7 @@
+@@ -492,7 +522,7 @@
      if (stat("sdmc:/3ds/dspfirm.cdc", &ds) == 0) std::remove(told);
      else if (stat(told, &ds) != 0) {
        if (FILE* f = std::fopen(told, "w")) { std::fputs("shown\n", f); std::fclose(f); }
