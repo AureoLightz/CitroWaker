@@ -78,3 +78,19 @@ dead. Now the bottom screen says so; after 20 s it says what to do and START clo
 game's global destructors, which read unmapped memory; they use `_exit` now. Tested in the emulator with `N3DS_TEST_STUCK_RESTART` set to 1 (it
 acts as if the restart was accepted and never came), once from the start and once with the marker file of an earlier try present. Not known to be
 the cause of the black screen a 2.0.2 player reported: after one stuck restart 2.0.2 should show its memory message on the next launch.
+
+## 2.1: starting, closing, menus
+
+- **Automatic log** (`start_mark_3ds.h`). `start_unfinished.txt` is made early in the start and removed at the title screen, or when the game closes by
+  itself. Found at the next start, that launch writes `log.txt` whatever Settings says. No work per frame. `start-test/`.
+- **Endless waits.** The GPU recovery and Settings restarts give up after 20 s. The sound start gets 10 s, then the game goes on without sound
+  (`sound-test/`: the real file in the emulator, with a DSP that answers, one that never does, and without `dspfirm.cdc`). A disc image that cannot be read
+  shows "Disc error" on the bottom screen after 3 s; before, the game tried again for ever and said nothing.
+- **File select** (2.0.1 console log). "Checking" stood for 4.4 s because the title's new shader was written to a nearly full card first. That write now
+  waits for a quiet moment in play (`N3DS_SHADER_SAVE_LATER=0`: old). The half-size font pages are built about 5x faster on a PC, same bytes.
+- **Objects that do not fit in memory** (issue #20 and four more places) are left out, as on the GameCube, instead of stopping the game. A close that hangs
+  restarts the console after 25 s. `heap-exit-test/`.
+- Two leftover test probes no longer walk every object on every tick (estimate: 0.03-0.12 ms).
+
+Not solved: the file select sometimes runs at 20-22 fps although it draws little. The sound thread and the GPU service sharing core 1 is the likely cause;
+that needs a console measurement, and any change would touch the sound.
