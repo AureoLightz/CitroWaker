@@ -2244,9 +2244,14 @@
 +}  // namespace n3ds_pmu
 --- a/n3ds/src/stereo_view_3ds.h
 +++ b/n3ds/src/stereo_view_3ds.h
-@@ -42,6 +42,16 @@
+@@ -40,8 +40,20 @@
+ inline C3D_RenderTarget *right = nullptr, *mirror = nullptr;   // mirror: owns nothing, the left colour buffer sent to the right framebuffer
+ inline bool ready = false, texInVram = false;
  inline uint32_t frames = 0, passesLast = 0;
- inline float maxPx = 10.0f, convergence = 500.0f, nearUnits = 250.0f, popOut = 0.4f;
+-inline float maxPx = 10.0f, convergence = 500.0f, nearUnits = 250.0f, popOut = 0.4f;
++// 5 pixels at full slider (was 10): what the right eye should see beside a near thing and at the left edge is not in the left picture, and the filled
++// strips are as wide as the shift (console: blurring to the right of Link, odd edges). Also one-pixel steps at every slider position. N3DS_STEREO_PX=10: old
++inline float maxPx = 5.0f, convergence = 500.0f, nearUnits = 250.0f, popOut = 0.4f;
  inline int debug = 0;
 +// The same right eye with fewer full-screen texture reads (at full depth 14 -> 11 a frame) and without the second 512 KB texture:
 +//   - the depth is copied into the picture's texture, read once for the nearness, then the picture goes over it
@@ -2261,7 +2266,7 @@
  
  // ---- the trail
  namespace trail {
-@@ -167,12 +177,12 @@
+@@ -167,12 +179,12 @@
      *t = C3D_Tex{};
      return linearSpaceFree() >= kTexBytes + (3u << 20) && C3D_TexInit(t, 256, 512, GPU_RGBA8) ? 1 : 0;
    };
@@ -2276,7 +2281,7 @@
    C3D_FrameBufDepth(&right->frameBuf, left->frameBuf.depthBuf, GPU_RB_DEPTH24_STENCIL8);   // the left eye's stencil marks the HUD; not owned: release() before the left target goes
    ready = true;
    n3dsLog("[stereo] memory: textures in %s, VRAM free %lu KB, linear free %lu KB, %.0f px, screen plane %.0f units\n", texInVram ? "VRAM" : "linear memory",
-@@ -308,8 +318,10 @@
+@@ -308,8 +320,10 @@
    // left picture's alpha first (nothing reads it afterwards, the next frame clears it) and each slice takes its own texels only. N3DS_STEREO_SMEAR=1: old
    static const bool smear = std::getenv("N3DS_STEREO_SMEAR") != nullptr;
    const bool own = level >= 4 && !smear && !debug;
@@ -2288,7 +2293,7 @@
                   row * u32(rows / 8), GX_TRANSFER_RAW_COPY(1));
    C3D_FrameDrawOn(debug || own ? left : right);
    C3D_BindProgram(&program);
-@@ -323,8 +335,8 @@
+@@ -323,8 +337,8 @@
    C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
    C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
@@ -2299,7 +2304,7 @@
    // (Claude RC97) no C3D_TexBind(2, nullptr): citro3d reads the texture type through the pointer for units above 0 (console: data abort at 0xc, RC95 crash.txt). The stages here never read unit 2.
    if (own) {
      C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALPHA); C3D_AlphaTest(false, GPU_ALWAYS, 0);
-@@ -339,6 +351,8 @@
+@@ -339,6 +353,8 @@
    // the depth slices, far to near
    if (level < 4) np = 0;
    const int drawn = np ? own ? np + (beside ? 1 : np / 2) : np : 0;
@@ -2308,7 +2313,7 @@
    if (own) {
      const auto hiOf = [&](int p) { return p + 1 < np ? int(passes[p + 1].ref) - 1 : 255; };
      C3D_AlphaTest(true, GPU_GEQUAL, 1);
-@@ -358,9 +372,12 @@
+@@ -358,9 +374,12 @@
    copyEnv();
    if (debug == 3) { C3D_TexEnv* e = C3D_GetTexEnv(0); C3D_TexEnvSrc(e, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT); C3D_TexEnvColor(e, 0xFF0000FFu); }   // the marked area in red
    C3D_AlphaTest(false, GPU_ALWAYS, 0);
