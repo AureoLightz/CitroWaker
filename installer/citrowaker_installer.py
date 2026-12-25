@@ -24,7 +24,9 @@ import urllib.request
 from pathlib import Path
 
 APP = "CitroWaker Installer"
-VERSION = "1.0.2"
+VERSION = "2.0"
+# 2.0: no PC texture pack (its format belongs to 1.0; 2.0 converts on the 3DS and has Settings > Advanced > Prepare game)
+PACK_SUPPORTED = False
 REPO = "AureoLightz/CitroWaker"
 ISO_SIZE = 1_459_978_240            # every full GameCube disc image
 GAME_DIR = Path("3ds") / "ww3ds"    # the port's data folder on the SD card
@@ -91,8 +93,8 @@ def check_iso(path: Path) -> str:
     if head[7] != 0:
         raise Problem("This is a later revision of the USA disc. CitroWaker needs the original release (revision 0).")
     if size != ISO_SIZE:
-        raise Problem(f"The image is {size:,} bytes, a full disc is {ISO_SIZE:,}. It may be trimmed (NKit) or "
-                      "damaged; make a full ISO with Dolphin or from your disc again.")
+        raise Problem(f"The image is {size:,} bytes, a full disc is {ISO_SIZE:,}. The copy may be "
+                      "incomplete, or it was shrunk (NKit), which Dolphin cannot undo: use the NKit tool or copy your disc again.")
     return "The Legend of Zelda: The Wind Waker (USA, GZLE01)"
 
 
@@ -156,12 +158,15 @@ def bundled_cia() -> Path | None:
 
 
 def find_cia() -> Path | None:
-    """A CitroWaker.cia placed next to the installer wins (a newer game file); otherwise the built-in one."""
+    """The built-in CitroWaker.cia wins: an old download lying next to the installer must never be installed instead
+    (0.5 to 1.0.2 did that). Another file can still be given with --cia. Without a built-in one: the file next to the installer."""
+    if bundled_cia():
+        return bundled_cia()
     for d in (app_dir(), app_dir().parent, Path.cwd()):
         p = d / CIA_NAME
         if p.is_file():
             return p
-    return bundled_cia()
+    return None
 
 
 _CA_FILES = (
@@ -328,10 +333,12 @@ def install(iso: Path, sd: Path, cia: Path, texture_pack: bool, log, progress, c
     game = sd / GAME_DIR
     iso_dst = game / "GZLE01.iso"
     pack_dst = game / PACK_NAME
+    for old in (iso_dst, sd / "cia" / CIA_NAME):   # a copy cut off by closing the window or pulling the card
+        old.with_name(old.name + ".part").unlink(missing_ok=True)
     need = cia.stat().st_size + 64 * MiB
     copy_iso = not same_file(iso, iso_dst)
     if copy_iso:
-        need += ISO_SIZE - (iso_dst.stat().st_size if iso_dst.exists() else 0)
+        need += ISO_SIZE   # also over an older image: the new one is written beside it first
     if texture_pack and not pack_dst.exists():
         need += 320 * MiB
     if free_bytes(sd) < need:
@@ -405,7 +412,7 @@ def run_gui():
     style.configure("Big.TButton", font=("TkDefaultFont", 12, "bold"), padding=8)
 
     iso_var, sd_var, cia_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
-    pack_var = tk.BooleanVar(value=converter_path() is not None)
+    pack_var = tk.BooleanVar(value=PACK_SUPPORTED and converter_path() is not None)
     status = {"iso": False, "sd": False, "cia": False}
     events: queue.Queue = queue.Queue()
     cancel = threading.Event()
@@ -483,7 +490,7 @@ def run_gui():
     pack_box = ttk.Checkbutton(opts, variable=pack_var,
                                text="Also build the texture pack (optional: converts textures on this PC instead of on the 3DS; "
                                     "a few minutes, about 300 MB)")
-    pack_box.pack(anchor="w")
+    if PACK_SUPPORTED: pack_box.pack(anchor="w")
     if converter_path() is None:
         pack_box.state(["disabled"])
 
@@ -599,7 +606,7 @@ def run_cli(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="citrowaker-installer", description=__doc__)
     p.add_argument("--iso", type=Path, required=True, help="your USA Wind Waker disc image (GZLE01 .iso)")
     p.add_argument("--sd", type=Path, help="the 3DS SD card's top folder (default: the one found)")
-    p.add_argument("--cia", type=Path, help="CitroWaker.cia (default: next to the installer, else the one built in)")
+    p.add_argument("--cia", type=Path, help="CitroWaker.cia (default: the one built in, else next to the installer)")
     p.add_argument("--texture-pack", action="store_true", help="also build the texture pack")
     a = p.parse_args(argv)
     sd = a.sd or (find_sd_cards() or [None])[0]
@@ -620,7 +627,7 @@ def run_cli(argv: list[str]) -> int:
     def log(text):
         print(("\r" + " " * 60 + "\r" if tty else "") + text, flush=True)
     try:
-        steps = install(a.iso, sd, cia, a.texture_pack, log, progress, threading.Event())
+        steps = install(a.iso, sd, cia, a.texture_pack and PACK_SUPPORTED, log, progress, threading.Event())
     except (Problem, OSError) as e:
         print("\nError: " + str(e), file=sys.stderr)
         return 1

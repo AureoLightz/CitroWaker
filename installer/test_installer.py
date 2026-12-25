@@ -40,7 +40,7 @@ class Checks(unittest.TestCase):
             with self.assertRaisesRegex(ci.Problem, "revision"):
                 ci.check_iso(iso)
             fake_iso(iso, size=8192)
-            with self.assertRaisesRegex(ci.Problem, "trimmed"):
+            with self.assertRaisesRegex(ci.Problem, "incomplete"):
                 ci.check_iso(iso)
             iso.write_bytes(b"RVZ\x01" + b"\0" * 2000)
             with self.assertRaisesRegex(ci.Problem, "Convert"):

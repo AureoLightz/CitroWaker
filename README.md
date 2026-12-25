@@ -71,7 +71,7 @@ The goal is the original adventure with controls and presentation that belong on
 
 ## Install in three steps
 
-**You need:** a **New** 3DS / 3DS XL / 2DS XL with custom firmware and [FBI](https://github.com/Steveice10/FBI), and **your own** USA disc image of *The Wind Waker* (`GZLE01`, a full `.iso` of 1.4 GB). Nothing from the game is downloaded or included.
+**You need:** a **New** 3DS / 3DS XL / 2DS XL with custom firmware and FBI (both are part of the [3DS Hacks Guide](https://3ds.hacks.guide/finalizing-setup.html)), and **your own** USA disc image of *The Wind Waker* (`GZLE01`, a full `.iso` of 1.4 GB). Nothing from the game is downloaded or included.
 
 <table>
 <tr>
@@ -79,7 +79,7 @@ The goal is the original adventure with controls and presentation that belong on
 
 1. **Download the installer** for your computer from the [**latest release**](https://github.com/AureoLightz/CitroWaker/releases/latest):
    **Windows** `CitroWaker-Installer-windows.zip` · **Mac** `CitroWaker-Installer-mac.zip` · **Linux** `CitroWaker-Installer-linux-x86_64`
-2. **Put the SD card in your computer and run it.** Choose your disc image, check the SD card, press **Install**.
+2. **Put the SD card in your computer and run it.** Choose your disc image, check the SD card, press **Install**. When it is done, eject the card safely and put it back in the 3DS.
 3. **On the 3DS**, open **FBI › SD › cia › `CitroWaker.cia` › Install CIA**, then start **CitroWaker** from the HOME Menu.
 
 <details>
@@ -92,14 +92,14 @@ Put two files on the SD card (a card reader on your phone works):
 | `CitroWaker.cia` from the [latest release](https://github.com/AureoLightz/CitroWaker/releases/latest) | `/cia/CitroWaker.cia` |
 | your disc image | `/3ds/ww3ds/GZLE01.iso` (exactly this name) |
 
-Then do step 3.
+Eject the card safely, then do step 3.
 </details>
 
 <details>
 <summary><b>Windows or Mac will not open the installer</b></summary>
 
 - **Windows:** unzip it first. If a blue "Windows protected your PC" window appears, choose **More info › Run anyway** (the installer is not signed).
-- **Mac:** unzip it, right-click `Install CitroWaker.command` and choose **Open**. If it asks for Python 3, get it from [python.org](https://www.python.org/downloads/).
+- **Mac:** unzip it and double-click `Install CitroWaker.command`. If macOS blocks it, open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway** (macOS 14 and older: right-click the file and choose **Open**). If Python 3 is missing, get it from [python.org](https://www.python.org/downloads/).
 - **Linux:** make it executable first: `chmod +x CitroWaker-Installer-linux-x86_64`.
 </details>
 
@@ -107,6 +107,15 @@ Then do step 3.
 <summary><b>"Not a full disc", RVZ, CISO, NKit</b></summary>
 
 Open the image in [Dolphin](https://dolphin-emu.org/) on a computer, right-click the game, choose **Convert File** and the format **ISO**. European and Japanese discs do not work.
+
+Dolphin cannot turn an **NKit** image back into a full one: use the NKit tool, or copy your disc again.
+</details>
+
+<details>
+<summary><b>No sound, or it still fails after installing again</b></summary>
+
+- **No sound at all:** on the 3DS press **L + Down + SELECT**, choose **Miscellaneous options › Dump DSP firmware**, then start CitroWaker again.
+- **Still fails:** delete `/3ds/ww3ds/GZLE01.iso` from the card and run the installer again. It does not replace a disc image that is already there. Your saves are in another folder.
 </details>
 
 **Updating?** Run the new installer and do step 3 again, or use the updater in Settings and install the file it saves (**FBI › SD › 3ds › ww3ds › updates**). Your saves are kept.
@@ -171,7 +180,7 @@ Buttons follow the game's own HUD: usable when the game allows the action, greye
 | **Console log reports** | [Summarize and compare timings](tools/console-report) |
 | **Host tests** | `python3 tests/run.py` with Python 3.10+ and a C++17 compiler (`--python-only` for the Python tests). |
 
-[Source scope, dependencies & licence →](docs/SOURCE.md) &nbsp; · &nbsp; [Player-release notes →](docs/PLAYER_RELEASE.md)
+[Source scope, dependencies & licence →](docs/SOURCE.md) &nbsp; · &nbsp; [Release notes →](https://github.com/AureoLightz/CitroWaker/releases/latest)
 
 ## Beyond Outset
 

@@ -11,6 +11,14 @@ static void disc(const fs::path& p, const char* id, long long size = kFullSize, 
   std::memcpy(h, id, 6); h[7] = rev; if (magic) std::memcpy(h + 28, "\xc2\x33\x9f\x3d", 4); if (first) std::memcpy(h, first, 4);
   std::fwrite(h, 1, 32, f); std::fclose(f); fs::resize_file(p, size);   // sparse
 }
+// an image of another size with a file table: one file ending at `end`
+static void small(const fs::path& p, long long size, uint32_t end, bool nkit = false) {
+  disc(p, "GZLE01", size); FILE* f = std::fopen(p.c_str(), "r+b");
+  const auto put = [&](long at, uint32_t v) { const unsigned char b[4] = {(unsigned char)(v >> 24), (unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v}; std::fseek(f, at, SEEK_SET); std::fwrite(b, 1, 4, f); };
+  put(0x424, 0x2000); put(0x428, 24); put(0x2000, 0x01000000); put(0x2008, 2); put(0x200C, 0); put(0x2010, end - 100); put(0x2014, 100);
+  if (nkit) { std::fseek(f, 0x200, SEEK_SET); std::fwrite("NKIT", 1, 4, f); }
+  std::fclose(f);
+}
 int main() {
   char t[] = "/tmp/discfindXXXXXX"; const fs::path R = mkdtemp(t), G = R / "3ds/ww3ds";
   auto reset = [&] { fs::remove_all(R); fs::create_directories(G); };
@@ -36,5 +44,12 @@ int main() {
   reset(); disc(G / "._a.iso", "GZLE01"); disc(G / "a.iso.part", "GZLE01"); disc(G / "a.txt", "GZLE01"); EXPECT(run().kind == Missing);
   reset(); fs::create_directories(G / "folder.iso"); EXPECT(run().kind == Missing);
   { std::string n; for (int i = 0; i < 60; i++) n += "é"; EXPECT(message({Region, "/x/" + n + ".iso"}).find("...\n") != std::string::npos); }
+  // other sizes: whole (patched), cut off by one byte, shrunk; a damaged table
+  reset(); small(G / "p.iso", 1000000, 1000000); EXPECT(run().kind == Good);
+  reset(); small(G / "p.iso", 999999, 1000000); EXPECT(run().kind == Short);
+  reset(); small(G / "p.iso", 1000000, 900000, true); EXPECT(run().kind == Nkit); EXPECT(message(run()).find("shrunk") != std::string::npos);
+  reset(); small(G / "p.iso", 0x2010, 1000000); EXPECT(run().kind == Short);
+  for (int i = 1; i < 100; i++) { const std::string n = std::string(size_t(i), 'a') + "éééééééééééééééééééééééééééééééééééééééééééééééééé"; const std::string c = shortName(n); const std::string body = c.size() > 83 || n.size() > 80 ? c.substr(0, c.size() - 3) : c;
+    int cont = 0, want = 0; for (unsigned char ch : body) { if (want) { cont = (ch & 0xC0) == 0x80; if (!cont) break; --want; } else if (ch >= 0xC2) want = 1; } EXPECT(want == 0); }
   fs::remove_all(R); std::printf("%d checks, %d failed\n", done, bad); return bad != 0;
 }
