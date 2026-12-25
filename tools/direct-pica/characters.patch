@@ -1,0 +1,502 @@
+--- a/n3ds/src/main_3ds.cpp	2026-12-25 22:13:10.648927809 +0000
++++ b/n3ds/src/main_3ds.cpp	2026-12-25 23:00:50.811925984 +0000
+@@ -247,7 +247,7 @@
+ // Env N3DS_CRASH_HANDLER=0 leaves faults to the system (Luma's exception screen).
+ extern "C" const char* n3dsHitchStage(void);
+ extern "C" const char* n3dsSettingsTrail(void);   // (Claude RC93) gpu_3ds.cpp: how far Settings got
+-#define N3DS_BUILD_TAG "2.1-dev" N3DS_BUILD_REGION
++#define N3DS_BUILD_TAG "2.1-pica1" N3DS_BUILD_REGION
+ extern "C" const char* n3dsBuildTag(void) { return N3DS_BUILD_TAG; }   // (Claude RC95) report_3ds.h
+ namespace {
+ alignas(8) uint8_t s_crashStack[0x4000];
+--- a/n3ds/src/gpu_3ds.cpp	2026-12-25 22:18:30.618342682 +0000
++++ b/n3ds/src/gpu_3ds.cpp	2026-12-25 22:57:28.336662976 +0000
+@@ -89,7 +89,7 @@
+ // on this (renderer) thread, ~3 ms a frame, while the game loads behind the fade. Same texts, same cache: the picture is unchanged.
+ // Env N3DS_SHADER_WARM=0 turns it off (no reads, no writes).
+ static void n3dsShaderWarmTick(double renderMs);
+-namespace t2p { extern uint64_t g_roomSafeDraws; extern uint64_t g_poseShapeBuilt; extern uint64_t g_poseRuns,g_poseRunDraws,g_poseRunVerts,g_poseRunNo[6]; extern uint64_t g_repeatRuns,g_repeatGroups,g_repeatMembers; extern uint32_t g_repeatDirty; extern uint64_t g_texProvisional, g_texRaces, g_texRefused; extern uint64_t g_texStandIns; extern uint64_t g_texHintRevives; extern uint64_t g_mergeDiag[8]; extern std::atomic<int> g_evReaperKnob; extern uint64_t g_replayScan[6]; extern std::atomic<int> g_replayMissMemo; extern std::atomic<int> g_fxAtlasKnob; extern std::atomic<int> g_evPrefetchKnob; }
++namespace t2p { extern uint64_t g_roomSafeDraws; extern uint64_t g_poseShapeBuilt; extern uint64_t g_poseGpuStat[11]; extern uint64_t g_poseRuns,g_poseRunDraws,g_poseRunVerts,g_poseRunNo[6]; extern uint64_t g_repeatRuns,g_repeatGroups,g_repeatMembers; extern uint32_t g_repeatDirty; extern uint64_t g_texProvisional, g_texRaces, g_texRefused; extern uint64_t g_texStandIns; extern uint64_t g_texHintRevives; extern uint64_t g_mergeDiag[8]; extern std::atomic<int> g_evReaperKnob; extern uint64_t g_replayScan[6]; extern std::atomic<int> g_replayMissMemo; extern std::atomic<int> g_fxAtlasKnob; extern std::atomic<int> g_evPrefetchKnob; }
+ extern "C" unsigned C3Dx_CodeUploads[8]; extern "C" unsigned C3Dx_ProgWordStats[4]; extern "C" unsigned C3Dx_ResStats[6]; extern "C" volatile uint32_t g_n3dsTickCalls; extern "C" volatile int C3Dx_ResidentWant;   // (Claude v284 diag) citro3d base.c   // (Claude RC47) texcache.cpp
+ #include "bottom_ui_3ds.h"
+ #include "depth_visibility_3ds.h"
+@@ -2481,6 +2481,8 @@
+     if(g_perf.uiMapBottom)n3dsLog("[ui-route] frame %llu markers %u routed %u refused %u copies %u switches %u owns %d\n",(unsigned long long)g_frames.load(),F.routeMarkers,F.routedDraws,F.routeRefused,F.routeCopies,F.routeSwitches,int(g_routeOwnsBottom.load()));
+     if(F.planDeltas||F.planDeltaFails||F.planDeltaChecks)n3dsLog("[plan-delta] frame %llu deltas %u fails %u checks %u mismatches %u\n",(unsigned long long)g_frames.load(),F.planDeltas,F.planDeltaFails,F.planDeltaChecks,F.planDeltaMismatches);
+     {static uint64_t rs=0;n3dsLog("[room-safe] %llu room draws rebuilt since last\n",(unsigned long long)(t2p::g_roomSafeDraws-rs));rs=t2p::g_roomSafeDraws;}   // (Claude RC99)
++    { using namespace t2p; static uint64_t o[11]={}; uint64_t d[11]; for(int i=0;i<11;i++){d[i]=i==9?g_poseGpuStat[i]:g_poseGpuStat[i]-o[i];o[i]=g_poseGpuStat[i];}
++      n3dsLog("[pose-gpu] since last: runs %llu in %llu parts, %llu corners, %llu matrices; left to the CPU: new state %llu, program %llu, small %llu; full path %llu, cut again %llu, from the arena %llu corners; holding %llu KB\n",(unsigned long long)d[0],(unsigned long long)d[1],(unsigned long long)d[2],(unsigned long long)d[3],(unsigned long long)d[4],(unsigned long long)d[5],(unsigned long long)d[6],(unsigned long long)d[7],(unsigned long long)d[8],(unsigned long long)d[10],(unsigned long long)(d[9]>>10)); }
+     { using namespace t2p; static uint64_t a=0,b=0,c=0; n3dsLog("[pose-run] runs %llu holding %llu draws %llu vertices since last; refused so far: geometry %llu state %llu short %llu, new shapes %llu, joined %llu\n",(unsigned long long)(g_poseRuns-a),(unsigned long long)(g_poseRunDraws-b),(unsigned long long)(g_poseRunVerts-c),(unsigned long long)g_poseRunNo[0],(unsigned long long)g_poseRunNo[1],(unsigned long long)g_poseRunNo[2],(unsigned long long)g_poseRunNo[3],(unsigned long long)g_poseShapeBuilt); a=g_poseRuns;b=g_poseRunDraws;c=g_poseRunVerts; }
+     { using namespace t2p; static uint64_t a=0,b=0,c=0; n3dsLog("[repeat] runs %llu groups %llu holding %llu draws since last, dirty %x\n",(unsigned long long)(g_repeatRuns-a),(unsigned long long)(g_repeatGroups-b),(unsigned long long)(g_repeatMembers-c),(unsigned)g_repeatDirty); a=g_repeatRuns;b=g_repeatGroups;c=g_repeatMembers;g_repeatDirty=0; }   // (Claude RC89)
+     { static unsigned l0=0,l1=0; n3dsLog("[prog-words] pasted %u emitted %u since last, held %u KB, mismatches %u\n",C3Dx_ProgWordStats[0]-l0,C3Dx_ProgWordStats[1]-l1,C3Dx_ProgWordStats[2]>>10,C3Dx_ProgWordStats[3]); l0=C3Dx_ProgWordStats[0]; l1=C3Dx_ProgWordStats[1]; }   // (Claude RC88)
+diff -ruN a/hw6/src3ds/backend3ds.cpp b/hw6/src3ds/backend3ds.cpp
+--- a/hw6/src3ds/backend3ds.cpp	2026-12-25 20:45:57.731479359 +0000
++++ b/hw6/src3ds/backend3ds.cpp	2026-12-25 22:53:52.471087770 +0000
+@@ -42,7 +42,7 @@
+ size_t C3Dx_SharedSize(void); size_t C3Dx_OwnSize(void); bool C3Dx_Clean(void); void C3Dx_Capture(void* sharedOut, void* ownOut);
+ u32 C3Dx_Emit(const void* shared, const void* own, int group, u32* out, u32 cap, const u32* fogLutData, u32 units, int count, const void* indices);
+ void C3Dx_Apply(const void* shared, const void* own, int group, C3D_Tex* const texSlots[3]); bool C3Dx_Append(const u32* words, u32 n); void C3Dx_TexEnvColor(int stage, u32 color); void C3Dx_TexEnvColorAlways(int stage, u32 color);   // (Claude v165)
+-void C3Dx_Uniforms(const u8* ids, const float (*rows)[4], int n); void C3Dx_UniformsP(const u8* ids, const float* const* rows, int n); void C3Dx_ForgetProgram(const shaderProgram_s* p);
++bool C3Dx_DrawPalette(const u8* id, const float* const* src, u32 sets, u32 mats, int count, const void* indices); void C3Dx_Uniforms(const u8* ids, const float (*rows)[4], int n); void C3Dx_UniformsP(const u8* ids, const float* const* rows, int n); void C3Dx_ForgetProgram(const shaderProgram_s* p);
+ bool C3Dx_IndexOffset(const void*,const void*,u32*);
+ bool C3Dx_FrameKick(void); bool C3Dx_FrameKickNow(void); bool C3Dx_OverlapBusy(void); bool C3Dx_OverlapReady(void);   /* (Claude RC91) */ void C3Dx_FlushDataCache(const void*, u32);   // (Claude v148x) texture.c   // (Claude v120) renderqueue.c
+ }
+@@ -1222,6 +1222,19 @@
+   return true;
+ }
+ 
++bool Backend3ds::drawAgain(C3dPlan& L, const uint8_t* ids, const float* const* rows, uint32_t sets, uint32_t matrices, const uint16_t* indices, uint32_t count) {   // posegpu3ds.inc
++  if (!prepareDraw()) return false;
++  if (!C3Dx_Clean()) {   // as in draw(): only the units this draw samples
++    C3Di_UpdateContext();
++    u32 units = 0; for (int u = 0; u < 3; u++) if (L.units[u].enabled) units |= 1u << u;
++    GPUCMD_AddMaskedWrite(GPUREG_TEXUNIT_CONFIG, 0x1, units); GPUCMD_AddMaskedWrite(GPUREG_TEXUNIT_CONFIG, 0x4, BIT(16));
++  }
++  for (uint32_t s = 0; s < sets; s++) std::memset(&uniformValid_[ids[s]], 0, size_t(matrices) * 3 * sizeof uniformValid_[0]);   // these registers are nobody's now
++  if (!C3Dx_DrawPalette(ids, rows, sets, matrices, int(count), indices)) return fail("matrix part: no room");
++  st_.draws++; lastIndices_ = nullptr;
++  return true;
++}
++
+ bool Backend3ds::loadPreparedDraw(const char* path,bool verify) {
+  preparedDraw_.reset();preparedVerify_=verify;preparedBuilds_=preparedSubmits_=preparedMismatches_=0;
+  FILE* f=std::fopen(path,"rb");if(!f)return false;
+diff -ruN a/hw6/src3ds/backend3ds.h b/hw6/src3ds/backend3ds.h
+--- a/hw6/src3ds/backend3ds.h	2026-12-25 20:45:43.268341796 +0000
++++ b/hw6/src3ds/backend3ds.h	2026-12-25 22:53:52.471356960 +0000
+@@ -98,6 +98,9 @@
+   bool reserveGeometry(size_t vertexBytes,size_t indexCount,uint8_t*&,uint16_t*&);
+   void rewindGeometry(size_t mark);
+   bool draw(C3dPlan& plan);                  // false: nothing was drawn (lastError)
++  // the draw just made by draw(plan) once more, other indices into the same vertices, with `matrices` matrices (3 rows each, 24 floats apart) in the registers from
++  // ids[s] on out of rows[s], for each of the sets (positions, normals)
++  bool drawAgain(C3dPlan& plan, const uint8_t* ids, const float* const* rows, uint32_t sets, uint32_t matrices, const uint16_t* indices, uint32_t count);
+   // (Claude v148y) one draw in parts that differ only in texenv stages 0..stages-1 (TEV colour segments, renderer3ds.h RecordedEvent3ds::tevSegs):
+   // part k draws plan indices [first[k], first[k+1]) (the last: to plan.indexCount) with stage words stage[k*6 + i]; part 0 is the plan itself.
+   struct TevParts { int count = 0, stages = 0; const uint32_t* first = nullptr; const HwStage* stage = nullptr; };
+diff -ruN a/hw6/src3ds/posegpu3ds.inc b/hw6/src3ds/posegpu3ds.inc
+--- a/hw6/src3ds/posegpu3ds.inc	1970-01-01 00:00:00.000000000 +0000
++++ b/hw6/src3ds/posegpu3ds.inc	2026-12-25 22:57:28.330538586 +0000
+@@ -0,0 +1,204 @@
++// Joined runs (PoseShape) moved by the GPU. poseRun put every corner through its matrix on the CPU, every frame: ~20 ms of the renderer's frame where many
++// characters stand together. Here the shape lies in linear memory once, as the game made it, with a matrix number per corner; a frame sends the matrices only.
++// The vertex shader holds ten matrices, so a shape is cut into parts (whole members, in their order) that need ten different ones at most: the first part is the
++// draw poseRun hands on, the rest repeat its draw call with other matrix rows. Same triangles in the same order; the vertex programs are those of the matrix
++// groups (matrixbatch.h). A state not seen in the frame before, 2D and whatever the programs cannot do is moved on the CPU as before. N3DS_POSE_GPU=0: always.
++// Included by renderer3ds.cpp after poseRun's helpers. Render owner only.
++int g_poseGpuMode = -1;   // tests: 0 off, 1 on
++static bool poseGpuOn() { if (g_poseGpuMode >= 0) return g_poseGpuMode; T2P_ENV_ONCE(bool, on, [] { const char* v = std::getenv("N3DS_POSE_GPU"); return !(v && *v == '0'); }()); return on; }
++// [0] runs, [1] parts, [2] corners, [3] matrices sent; not taken: [4] state new, [5] program not ready or not possible, [6] shape not worth it; [7] parts by the full path, [8] cut again, [9] bytes held, [10] corners from the arena
++uint64_t g_poseGpuStat[11] = {};
++size_t g_poseGpuBudget = 1536u << 10;
++struct PoseGpuBan { uint64_t key = 0, until = 0; };
++static PoseGpuBan g_poseGpuBan[16];
++static bool poseGpuBanned(uint64_t key, uint64_t frame) { for (const PoseGpuBan& b : g_poseGpuBan) if (b.key == key && b.until > frame) return true; return false; }
++static void poseGpuBan(uint64_t key, uint64_t frame) { PoseGpuBan* o = g_poseGpuBan; for (PoseGpuBan& b : g_poseGpuBan) if (b.until < o->until) o = &b; o->key = key; o->until = frame + 600; }
++
++// The GPU may still read a buffer given up here: freed four frames later (dynGraveSweep).
++static void poseGpuDrop(PoseGpu& G, uint64_t frame) {
++  for (PoseGpu::Buf& b : G.buf) if (b.mem) { g_dynGrave.push_back({b.mem, frame}); g_poseGpuStat[9] -= b.bytes; b = PoseGpu::Buf{}; }
++}
++static __attribute__((noinline)) void poseGpuReset(PoseShape& P) noexcept {
++  poseGpuDrop(P.g, g_dynFrame); P.g.parts.clear(); P.g.pals.clear(); P.g.same.clear(); P.g.pm.clear(); P.g.state = 0; P.g.waitTo = 0; P.g.cap = 10; P.g.noSame = false;
++}
++// Same matrix now: one palette entry. Checked again every frame (poseGpuPrepare); the cut is made without this when it stops being so.
++static bool poseGpuSame(const EventDeque3ds& evs, uint32_t ma, uint32_t sa, uint32_t mb, uint32_t sb, bool nrm) {
++  const auto a = poseView(evs[ma].state()), b = poseView(evs[mb].state());
++  return !std::memcmp(a.pos[sa], b.pos[sb], sizeof a.pos[0]) && (!nrm || !std::memcmp(a.nrm[sa], b.nrm[sb], sizeof a.nrm[0]));
++}
++static bool poseGpuCut(PoseShape& P, const EventDeque3ds& evs) {
++  PoseGpu& G = P.g; G.parts.clear(); G.pals.clear(); G.same.clear(); G.pm.resize(P.count); G.maxPal = 0;
++  const bool nrm = P.need & 1; const size_t members = P.memberTris.size();
++  size_t at = 0; uint32_t vert = 0, tri = 0, idx = 0;
++  for (size_t m = 0; m < members; m++) {
++    size_t end = at; while (end < P.parts.size() && P.parts[end].member == m) end++;
++    int16_t slotOf[256]; size_t fresh = 0;
++    auto place = [&](const PoseGpu::Part& B) {   // matrices of this member that the part has not got yet
++      fresh = 0;
++      for (size_t q = at; q < end; q++) { slotOf[q - at] = -1;
++        if (!G.noSame) for (uint32_t p = 0; p < B.pals && slotOf[q - at] < 0; p++) { const PoseGpu::Pal& s = G.pals[B.pal + p]; if (poseGpuSame(evs, s.member, s.slot, uint32_t(m), P.parts[q].slot, nrm)) slotOf[q - at] = int16_t(p); }
++        if (slotOf[q - at] < 0) fresh++; }
++    };
++    if (end - at > size_t(G.cap)) return false;
++    bool open = !G.parts.empty(); if (open) { place(G.parts.back()); open = G.parts.back().pals + fresh <= uint32_t(G.cap); }
++    if (!open) { idx = (idx + 7) & ~7u; G.parts.push_back({uint32_t(G.pals.size()), 0, vert, 0, tri, idx, 0}); place(G.parts.back()); }
++    PoseGpu::Part& B = G.parts.back();
++    for (size_t q = at; q < end; q++) {
++      const uint8_t slot = P.parts[q].slot; int k = slotOf[q - at];
++      if (k < 0) { k = int(B.pals++); G.pals.push_back({uint16_t(m), slot}); } else G.same.push_back({uint16_t(m), slot, uint16_t(B.pal + uint32_t(k))});
++      std::memset(&G.pm[vert], 3 * k, P.parts[q].count); vert += P.parts[q].count; B.verts += P.parts[q].count;
++    }
++    B.tris += P.memberTris[m]; tri += P.memberTris[m]; idx += P.memberTris[m]; G.maxPal = std::max(G.maxPal, B.pals); at = end;
++  }
++  G.idxRoom = idx;
++  // a part costs about as much as moving 20 corners
++  return vert == P.count && tri == P.tris.size() && P.count <= 65535 && G.parts.size() <= 250 && size_t(P.count) >= G.parts.size() * 24;
++}
++static bool poseGpuSameLayout(const PoseGpu::Buf& b, const DrawPacket& K) {
++  if (b.stride != K.stride || b.layout.size() != K.layout.size()) return false;
++  for (size_t i = 0; i < b.layout.size(); i++) { const SubmitAttr &x = b.layout[i], &y = K.layout[i]; if (x.kind != y.kind || x.index != y.index || x.offset != y.offset || x.ubyte != y.ubyte || x.components != y.components) return false; }
++  return true;
++}
++static void poseGpuCorners(const PoseShape& P, uint32_t from, uint32_t n, GxVertices& V) {   // corners [from, from + n) as the game made them
++  const GxVertices& S = P.v; V.count = n; V.hasPos = V.hasPmIdx = true; V.hasNrm = S.hasNrm;
++  V.pos.assign(P.in.begin() + size_t(from) * 3, P.in.begin() + size_t(from + n) * 3); V.pmIdx.assign(P.g.pm.begin() + from, P.g.pm.begin() + from + n);
++  if (S.hasNrm) V.nrm.assign(P.inN.begin() + size_t(from) * 3, P.inN.begin() + size_t(from + n) * 3);
++  for (int c = 0; c < 2; c++) if ((V.hasClr[c] = S.hasClr[c])) V.clr[c].assign(S.clr[c].begin() + size_t(from) * 4, S.clr[c].begin() + size_t(from + n) * 4);
++  for (int t = 0; t < 8; t++) if ((V.hasTex[t] = S.hasTex[t])) V.tex[t].assign(S.tex[t].begin() + size_t(from) * 2, S.tex[t].begin() + size_t(from + n) * 2);
++}
++static bool poseGpuWrite(const PoseShape& P, const DrawPacket& K, uint8_t* vb, uint16_t* ib) {
++  GxVertices V; poseGpuCorners(P, 0, P.count, V);
++  if (!vtxpack::vertices(K.layout, V, vb, K.stride, static_cast<const std::array<int8_t, 10>*>(nullptr))) return false;
++  for (const PoseGpu::Part& B : P.g.parts) for (uint32_t q = 0; q < B.tris; q++) ib[B.idx + q] = uint16_t(P.tris[B.tri + q]);
++  return true;
++}
++
++// The run being drawn, from poseGpuPrepare to poseRunEnd.
++struct PoseGpuUse {
++  PoseShape* P = nullptr; RecordedEvent3ds* x = nullptr; const DrawPacket* hit = nullptr; const uint8_t* vb = nullptr; const uint16_t* ib = nullptr;
++  uint32_t part = 0; int pal = 0; uint64_t key = 0, frame = 0; bool full = false;
++  std::vector<float> m; DecodedVector<uint32_t> tris;   // m: 24 floats a matrix (position rows, normal rows)
++};
++static PoseGpuUse g_poseGpu;
++// dynTry's room for the vertices: the shape's own buffer for this vertex layout, made when first asked for (without memory for it: written to the arena)
++static bool poseGpuReserve(Backend3ds& be, const DrawPacket& K, const GxDraw& d, uint8_t*& vb, uint16_t*& ib) {
++  PoseGpuUse& U = g_poseGpu; PoseShape& P = *U.P; PoseGpu& G = P.g; const PoseGpu::Part& B = G.parts[U.part];
++  U.vb = nullptr; U.hit = nullptr;
++  const size_t vbytes = (size_t(P.count) * K.stride + 63) & ~size_t(63), bytes = vbytes + size_t(G.idxRoom) * 2;
++  PoseGpu::Buf* b = nullptr; for (PoseGpu::Buf& c : G.buf) if (c.mem && poseGpuSameLayout(c, K)) b = &c;
++  if (!b) {
++    PoseGpu::Buf* o = !G.buf[0].mem ? &G.buf[0] : !G.buf[1].mem ? &G.buf[1] : G.buf[0].last <= G.buf[1].last ? &G.buf[0] : &G.buf[1];
++    if ((!o->mem || o->last + 60 < U.frame) && g_poseGpuStat[9] + bytes <= g_poseGpuBudget && linearSpaceFree() >= bytes + (4u << 20)) {
++      if (o->mem) { g_dynGrave.push_back({o->mem, U.frame}); g_poseGpuStat[9] -= o->bytes; *o = PoseGpu::Buf{}; }
++      if (uint8_t* m = static_cast<uint8_t*>(linearAlloc(bytes))) {
++        if (!poseGpuWrite(P, K, m, reinterpret_cast<uint16_t*>(m + vbytes))) { linearFree(m); return false; }
++        C3Dx_FlushDataCache(m, uint32_t(bytes));
++        o->mem = m; o->bytes = bytes; o->stride = K.stride; o->layout.assign(K.layout.begin(), K.layout.end()); g_poseGpuStat[9] += bytes; b = o;
++      }
++    }
++  }
++  uint16_t* list = nullptr;
++  if (b) { b->last = U.frame; vb = b->mem; list = reinterpret_cast<uint16_t*>(b->mem + vbytes); }
++  else {
++    if (!be.reserveGeometry(size_t(P.count) * K.stride, G.idxRoom, vb, list) || !poseGpuWrite(P, K, vb, list)) return false;
++    g_poseGpuStat[10] += P.count; G.waitTo = U.frame + 120;   // no memory of its own: the CPU has it for the next two or three seconds
++  }
++  ib = list + B.idx; U.vb = vb; U.ib = list; U.hit = &K;
++  vtxpack::g_keptIndices = {&d, ib, d.tris.size(), B.verts - 1, true};
++  return true;
++}
++// the full path reads the draw's corners: they are made now
++static void poseGpuFill(GxDraw& d) {
++  PoseGpuUse& U = g_poseGpu; const PoseShape& P = *U.P; const PoseGpu::Part& B = P.g.parts[U.part];
++  U.full = true; U.hit = nullptr; vtxpack::g_keptIndices.draw = nullptr; g_poseGpuStat[7]++;
++  poseGpuCorners(P, B.vert, B.verts, d.v);
++  for (uint32_t q = 0; q < B.tris; q++) d.tris[q] = P.tris[B.tri + q] - B.vert;
++}
++// the event becomes the draw of part `part`
++static void poseGpuPart(uint32_t part) {
++  PoseGpuUse& U = g_poseGpu; PoseShape& P = *U.P; const PoseGpu::Part& B = P.g.parts[part]; GxDraw& d = U.x->d; GxState& S = U.x->state();
++  U.part = part; U.full = false; U.hit = nullptr;
++  d.v = GxVertices{}; d.v.count = B.verts; d.v.hasPos = d.v.hasPmIdx = true; d.v.hasNrm = P.v.hasNrm;
++  for (int c = 0; c < 2; c++) d.v.hasClr[c] = P.v.hasClr[c];
++  for (int t = 0; t < 8; t++) d.v.hasTex[t] = P.v.hasTex[t];
++  resizeDecoded(d.tris, B.tris);
++  auto N = makeUniformBlock(*S.uniformBlock);
++  for (uint32_t p = 0; p < B.pals; p++) { const float* m = &U.m[size_t(B.pal + p) * 24]; std::memcpy(N->pos[p], m, 48); std::memcpy(N->nrm[p], m + 12, 48); }
++  S.uniformBlock = std::move(N); S.draw.numPosMtx = U.pal; S.draw.vtx.numPosMtx = 1; S.draw.vtx.inMtxIdx = -1;
++}
++
++// The corners poseRun moves on the CPU: none when the GPU takes this run.
++const std::vector<PosePart>& Renderer3ds::poseToMove(RecordedEvent3ds& x, void* shape, const Options& opt) noexcept {
++  static const std::vector<PosePart> none;
++  PoseShape& P = *static_cast<PoseShape*>(shape);
++  try { return poseGpuPrepare(x, shape, opt) ? none : P.parts; } catch (...) { g_poseGpu.P = nullptr; return P.parts; }
++}
++bool Renderer3ds::poseGpuPrepare(RecordedEvent3ds& x, void* shape, const Options& opt) {
++  PoseShape& P = *static_cast<PoseShape*>(shape); PoseGpu& G = P.g; PoseGpuUse& U = g_poseGpu; U.P = nullptr;
++  if (!poseGpuOn() || G.state < 0) { if (G.state < 0) g_poseGpuStat[6]++; return false; }
++  GxState& S = x.state(); const bool nrm = P.need & 1;
++  if (S.proj.ortho || g_dynRecord || G.waitTo > frames_ || roomSafeNow_ || !dynEligible(x, x.geo->d, false, nullptr, nullptr, false)) return false;
++  if (G.state > 0) for (const PoseGpu::Same& s : G.same) { const PoseGpu::Pal& p = G.pals[s.pal]; if (!poseGpuSame(evs_, p.member, p.slot, s.member, s.slot, nrm)) { G.noSame = true; G.state = 0; poseGpuDrop(G, frames_); g_poseGpuStat[8]++; break; } }
++  if (!G.state) { if (!poseGpuCut(P, evs_)) { G.state = -1; g_poseGpuStat[6]++; return false; } G.state = 1; }
++  // two sizes of program, as the matrix groups have
++  const int pal = G.maxPal <= 4 ? 4 : 10; const int was[3] = {S.draw.numPosMtx, S.draw.vtx.numPosMtx, S.draw.vtx.inMtxIdx};
++  S.draw.numPosMtx = pal; S.draw.vtx.numPosMtx = 1; S.draw.vtx.inMtxIdx = -1;
++  const uint64_t key = dynKey(S, x); bool take = dynPrev_.count(key) || dynCur_.count(key);
++  if (!take && !poseGpuBanned(key, frames_)) {
++    if (!dynSeen_.prevHas(key)) { dynSeen_.add(key); g_poseGpuStat[4]++; }
++    else {   // the second frame of this state: its first part takes the full path, which keeps the entry for the rest
++      GxDrawState want = S.draw; want.texmapScaled |= cache_.scaledRenderedTexmaps(S.tex);
++      const std::shared_ptr<const PicaDraw> c = drawCache_.get(want, opt);
++      if (!c || c == pendingDraw()) { dynSeen_.add(key); g_poseGpuStat[5]++; }
++      else if (c->overall == Fidelity::Unsupported || !c->vs.ok || c->pass2 || c->vsUniformRegs > 96 || c->attrs.size() > 12 || !c->vs.usesMtxIdxAttr || (c->vs.usesNormal && !nrm)) {
++        g_poseGpuStat[5]++; poseGpuBan(key, frames_);
++        if (pal > 4 && c->vsUniformRegs > 96) { G.cap = 4; G.state = 0; poseGpuDrop(G, frames_); }
++      } else take = true;
++    }
++  } else if (!take) g_poseGpuStat[5]++;
++  S.draw.numPosMtx = was[0]; S.draw.vtx.numPosMtx = was[1]; S.draw.vtx.inMtxIdx = was[2];
++  if (!take) return false;
++  U.m.resize(G.pals.size() * 24);
++  for (size_t p = 0; p < G.pals.size(); p++) { const auto V = poseView(evs_[G.pals[p].member].state()); std::memcpy(&U.m[p * 24], V.pos[G.pals[p].slot], 48); std::memcpy(&U.m[p * 24 + 12], V.nrm[G.pals[p].slot], 48); }
++  U.x = &x; U.pal = pal; U.key = key; U.frame = frames_; U.P = &P; U.part = 0; U.full = false; U.hit = nullptr;
++  return true;
++}
++// poseRun has made the event the CPU's joined draw: for a run of the GPU's it becomes the first part
++static __attribute__((noinline)) void poseGpuFirst(RecordedEvent3ds& x) noexcept {
++  PoseGpuUse& U = g_poseGpu; if (!U.P) return;
++  std::swap(x.d.v, U.P->v); x.d.tris.swap(U.P->tris); g_poseShapeUsed = nullptr; vtxpack::g_keptIndices.draw = nullptr; vtxpack::g_keptIndices.idx = nullptr;
++  x.d.tris.swap(U.tris); x.d.vcd.pmIdx = 1; poseGpuPart(0);
++}
++__attribute__((noinline)) void Renderer3ds::poseRunEnd(RecordedEvent3ds& x, const Options& opt, int index, FrameReport& R) noexcept {
++  PoseGpuUse& U = g_poseGpu;
++  if (U.P) {
++    PoseGpu& G = U.P->g; const uint32_t n = uint32_t(G.parts.size()); bool full = false;
++    g_poseGpuStat[0]++; g_poseGpuStat[1] += n; g_poseGpuStat[2] += U.P->count; g_poseGpuStat[3] += G.pals.size();
++    try {
++      uint32_t p = 1;
++      while (p < n) {
++        if (!U.hit || U.full) { poseGpuPart(p++); drawOne(x, opt, index, R, nullptr, nullptr); full = full || U.full; continue; }   // the first part made the entry, or could not
++        // dynTry drew a part from this entry: the rest are its draw call with their own matrix rows
++        DynEntry* e = nullptr;
++        for (auto* map : {&dynCur_, &dynPrev_}) { auto r = map->equal_range(U.key); for (auto c = r.first; c != r.second && !e; ++c) if (&c->second->packet == U.hit) e = c->second.get(); }
++        if (!e) { U.hit = nullptr; continue; }
++        uint8_t id[2]; uint32_t sets = 0, at[2]; bool ok = true;
++        for (const ReplayEntry::RowMap& m : e->rowMap) if (m.array == 1 || m.array == 2) {
++          const C3dUniform& u = e->plan.uniforms[m.uniform];
++          if (sets == 2 || m.first || m.count < U.pal * 3 || u.id + m.count > 96) { ok = false; break; }
++          at[sets] = m.array == 2 ? 12 : 0; id[sets++] = uint8_t(u.id);
++        }
++        if (!ok || !sets) { U.hit = nullptr; continue; }   // not laid out as the matrix groups' programs are
++        for (; p < n && ok; p++) {
++          const PoseGpu::Part& B = G.parts[p]; const float* m = &U.m[size_t(B.pal) * 24]; const float* src[2] = {m + at[0], m + at[1 % sets]};
++          ok = be_.drawAgain(e->plan, id, src, sets, B.pals, U.ib + B.idx, B.tris);
++          R.draws++; if (ok) R.drawn++; else R.refused++;
++        }
++        break;
++      }
++      if (full) { poseGpuBan(U.key, frames_); }
++    } catch (...) {}
++    x.d.tris.swap(U.tris); U.P = nullptr; U.x = nullptr; U.hit = nullptr;
++  }
++  poseRunDone(x);
++}
+diff -ruN a/hw6/src3ds/renderer3ds.cpp b/hw6/src3ds/renderer3ds.cpp
+--- a/hw6/src3ds/renderer3ds.cpp	2026-12-25 15:34:06.275743735 +0000
++++ b/hw6/src3ds/renderer3ds.cpp	2026-12-25 22:57:28.330006635 +0000
+@@ -1289,9 +1289,9 @@
+         if(poseRunOn&&safe<2&&x.geo&&!skipDraw_&&!routed&&!skyDraw&&!hudMem0&&!edit_&&!tweak_){   // (Claude RC90)
+           size_t stop=std::min(n,runUntil);
+           if(groupAt<groupMarks_.size())stop=std::min(stop,size_t(groupMarks_[groupAt].first));
+-          uint32_t gx=0;T2P_ENV_ONCE(bool, prT, std::getenv("N3DS_POSE_RUN_TIME")!=nullptr);const uint64_t pt0=prT?svcGetSystemTick():0;const size_t run=poseRun(i,stop);const uint64_t pt1=prT?svcGetSystemTick():0;
++          uint32_t gx=0;T2P_ENV_ONCE(bool, prT, std::getenv("N3DS_POSE_RUN_TIME")!=nullptr);const uint64_t pt0=prT?svcGetSystemTick():0;const size_t run=poseRun(i,stop,opt);const uint64_t pt1=prT?svcGetSystemTick():0;
+           if(run>1){consumed=run;gx=x.merged;R.gxDraws+=gx;if(wideActive_&&curTarget_==target_){be_.beginTarget(wide_);curTarget_=wide_;R.routeSwitches++;}
+-            curEvAt_=i;drawOne(x,opt,drawIdx,R,nullptr,nullptr);poseRunDone(x);if(prT){static uint64_t A=0,B=0;static uint32_t N=0;A+=pt1-pt0;B+=svcGetSystemTick()-pt1;if(++N%240==0){::n3dsLog("[pose-run-time] a run: place %.3f ms draw %.3f ms\n",double(A)/240/268111.856,double(B)/240/268111.856);A=B=0;}}drawIdx+=int(consumed);drawCfg_=nullptr;drawRouted_=false;break;}
++            curEvAt_=i;drawOne(x,opt,drawIdx,R,nullptr,nullptr);poseRunEnd(x,opt,drawIdx,R);if(prT){static uint64_t A=0,B=0;static uint32_t N=0;A+=pt1-pt0;B+=svcGetSystemTick()-pt1;if(++N%240==0){::n3dsLog("[pose-run-time] a run: place %.3f ms draw %.3f ms\n",double(A)/240/268111.856,double(B)/240/268111.856);A=B=0;}}drawIdx+=int(consumed);drawCfg_=nullptr;drawRouted_=false;break;}
+         }
+         // (Claude RC89) console RC88, Dragon Roost: 224 of 248 opa draws were one bridge plank drawn again and again (same geometry, same state, another
+         // matrix). Each hit the replay on its own (~0.1 ms on the console) before the matrix grouping below could join them ten at a time.
+@@ -3212,10 +3212,15 @@
+   poseSettle();
+   return false;
+ }
++// posegpu3ds.inc: a joined run the GPU moves
++static bool poseGpuFor(const GxDraw& d) noexcept;
++static bool poseGpuReserve(Backend3ds& be, const DrawPacket& K, const GxDraw& d, uint8_t*& vb, uint16_t*& ib);
++static void poseGpuFill(GxDraw& d);
+ static inline bool poseListStays(const GxDraw& d) { return vtxpack::g_keptIndices.draw == &d && vtxpack::g_keptIndices.linear; }
+ // Backend3ds::reserveGeometry for dynTry; a list that stays needs no room: ib is the list itself, and dynPackGeometry leaves it as it is.
+ // (This and buildDrawSettled are weak: to the callers they are calls that may do anything, as those they stand for, which keeps the callers' counters valid.)
+-__attribute__((weak)) bool dynReserve(Backend3ds& be, size_t bytes, size_t n, const GxDraw& d, uint8_t*& vb, uint16_t*& ib) {
++__attribute__((weak)) bool dynReserve(Backend3ds& be, size_t bytes, size_t n, const GxDraw& d, uint8_t*& vb, uint16_t*& ib, const DrawPacket& K) {
++  if (poseGpuFor(d)) return poseGpuReserve(be, K, d, vb, ib);
+   const bool stays = poseListStays(d);
+   if (!be.reserveGeometry(bytes, stays ? 0 : n, vb, ib)) return false;
+   if (stays) ib = const_cast<uint16_t*>(vtxpack::g_keptIndices.idx);
+@@ -3226,6 +3231,7 @@
+ __attribute__((weak)) void buildDrawSettled(DrawPacket& P, const GxState& S, const GxDraw& d, const Options& opt, const FrameConfig& fc, DrawCompileCache* cache, bool notes,
+                                             PackedGeometryCache* packCache, uint64_t geoId, const PacketGeometryOutput* output, const matrixbatch::Group* group,
+                                             std::shared_ptr<const PicaDraw> compiled, std::shared_ptr<PackedUniforms> prepared = {}) {
++  if (poseGpuFor(d)) poseGpuFill(const_cast<GxDraw&>(d));
+   buildDrawInto(P, S, poseSettled(d), opt, fc, cache, notes, packCache, geoId, output, group, std::move(compiled), std::move(prepared));
+ }
+ // the vertex and index bytes fillPacket makes for one (ungrouped, interleaved) draw with this packet's layout; returns the largest index
+@@ -3265,6 +3271,10 @@
+   for (size_t i = 0; i < d.tris.size(); i++) { const uint32_t v = d.tris[i]; if (v > maxIndex) maxIndex = v; idx[i] = uint16_t(v); }
+   return maxIndex;
+ }
++__attribute__((weak)) uint32_t dynPack(const DrawPacket& P, const GxDraw& d, uint8_t* packed, uint16_t* idx) {
++  if (poseGpuFor(d)) return vtxpack::g_keptIndices.top;   // written once, poseGpuReserve
++  return dynPackGeometry(P, d, packed, idx);
++}
+ bool Renderer3ds::dynTry(Ev& use, const GxDraw& geom, FrameReport& R, DrawReport& D, uint64_t key) {
+   const GxState& S = use.state();
+   const size_t tb = replayTailBytes(S);
+@@ -3403,8 +3413,8 @@
+     }
+     g_dynRecStats[2]++;
+   }
+-  if (!dynReserve(be_, vbytes, geom.tris.size(), geom, vb, ib)) { g_dynStats[5]++; return false; }
+-  if (dynPackGeometry(P, geom, vb, ib) >= geom.v.count) { be_.rewindGeometry(mark); g_dynStats[5]++; return false; }
++  if (!dynReserve(be_, vbytes, geom.tris.size(), geom, vb, ib, P)) { g_dynStats[5]++; return false; }
++  if (dynPack(P, geom, vb, ib) >= geom.v.count) { be_.rewindGeometry(mark); g_dynStats[5]++; return false; }
+   C3dPlan& L = e->plan;
+   L.vertices = vb; L.vertexBytes = uint32_t(vbytes); L.indices = ib; L.indexCount = uint32_t(geom.tris.size()); L.linearGeometry = ib == vtxpack::g_keptIndices.idx;
+   fogVerify(errLog_, L, P.pica(), S.draw.fog, "dyn");
+@@ -4407,8 +4417,16 @@
+ }
+ // The joined shape of a run seen before (the same retained geometries in the same order): its distinct corners ordered by matrix and its triangle
+ // list never change, so a frame only moves the corners. Strips repeat most corners 2-3 times.
++struct PoseGpu {   // posegpu3ds.inc
++  struct Pal { uint16_t member; uint8_t slot; };
++  struct Same { uint16_t member; uint8_t slot; uint16_t pal; };
++  struct Part { uint32_t pal, pals, vert, verts, tri, idx, tris; };   // matrices, corners, place in PoseShape::tris and in the index buffer, indices
++  struct Buf { uint8_t* mem = nullptr; size_t bytes = 0; uint32_t stride = 0; std::vector<SubmitAttr> layout; uint64_t last = 0; };
++  std::vector<Pal> pals; std::vector<Same> same; std::vector<Part> parts; std::vector<uint8_t> pm; Buf buf[2];
++  uint32_t idxRoom = 0, maxPal = 0; int cap = 10, state = 0; bool noSame = false; uint64_t waitTo = 0;   // state: 0 not cut yet, 1 cut, -1 stays with the CPU
++};
+ struct PoseShape {
+-  struct Part { uint16_t member; uint8_t slot; uint32_t count; };
++  using Part = PosePart; PoseGpu g; std::vector<uint32_t> memberTris;
+   std::vector<uint64_t> ids; uint32_t need = 0; std::vector<Part> parts; std::vector<float> in, inN;
+   GxVertices v; decltype(GxDraw::tris) tris; std::vector<uint16_t> tris16; uint16_t* gpu16 = nullptr; size_t gpuRoom = 0; uint32_t top = 0; uint32_t count = 0; uint64_t last = 0; uint32_t seen = 0; bool built = false;
+ };
+@@ -4428,6 +4446,7 @@
+   std::memcpy(P.gpu16, P.tris16.data(), bytes); C3Dx_FlushDataCache(P.gpu16, uint32_t(bytes));
+   std::vector<uint16_t>().swap(P.tris16);
+ }
++static void poseGpuReset(PoseShape& P) noexcept;
+ static void buildPoseShape(PoseShape& P, const EventDeque3ds& evs, size_t k) {
+   int W = 4 + (P.need & 1 ? 3 : 0); for (int c = 0; c < 2; c++) if (P.need & (2u << c)) W++; for (int t = 0; t < 8; t++) if (P.need & (8u << t)) W += 2;
+   size_t nv = 0, nt = 0; for (size_t j = 0; j < k; j++) { nv += evs[j].geo->d.v.count; nt += evs[j].geo->d.tris.size(); }
+@@ -4473,6 +4492,8 @@
+   P.top = 0; for (uint32_t q : P.tris) P.top = std::max(P.top, q);
+   P.tris16.clear(); if (P.top <= 0xFFFF) P.tris16.assign(P.tris.begin(), P.tris.end());
+   poseListToLinear(P);
++  P.memberTris.resize(k); for (size_t j = 0; j < k; j++) P.memberTris[j] = uint32_t(evs[j].geo->d.tris.size());
++  poseGpuReset(P);
+   P.v.count = P.count; P.built = true; g_poseShapeBuilt++;
+ }
+ static void poseMove(const float* in, float* out, uint32_t count, const float (*m)[4], bool translate) {
+@@ -4494,6 +4515,8 @@
+   if (keep && P.tris16.empty() && P.gpu16) vtxpack::g_keptIndices = {&d, P.gpu16, d.tris.size(), P.top, true};
+   if (keep && !P.tris16.empty() && P.tris16.size() == d.tris.size()) vtxpack::g_keptIndices = {&d, P.tris16.data(), P.tris16.size(), P.top, false};
+ }
++#include "posegpu3ds.inc"
++static bool poseGpuFor(const GxDraw& d) noexcept { return g_poseGpu.P && &d == &g_poseGpu.x->d; }
+ void Renderer3ds::poseRunDone(Ev& x) {
+   vtxpack::g_keptIndices.draw = nullptr; vtxpack::g_keptIndices.idx = nullptr; g_poseLater.n[0] = g_poseLater.n[1] = 0; g_poseLater.full = false;
+   if (!g_poseShapeUsed) return;
+@@ -4504,7 +4527,7 @@
+ // where it had stopped. The same runs come out; what follows (shape search, slots) is as before. N3DS_POSE_SCAN=0: measured from the start every time
+ struct PoseScan { uint64_t frame = ~0ull; size_t at = 0, end = 0, base = 0, hud = 0; uint32_t need = 0; uint32_t sum[1024]; };   // events [at, end) hold; sum[q - base]: vertices of events base..q
+ static PoseScan g_poseScan;
+-size_t Renderer3ds::poseRun(size_t i, size_t stop) {
++size_t Renderer3ds::poseRun(size_t i, size_t stop, const Options& opt) {
+   T2P_ENV_ONCE(bool, scanOn, [] { const char* v = std::getenv("N3DS_POSE_SCAN"); return !(v && *v == '0'); }());
+   T2P_ENV_ONCE(size_t, kLeast, [] { const char* v = std::getenv("N3DS_POSE_RUN_MIN"); const int n = v ? std::atoi(v) : 3; return size_t(n < 2 ? 2 : n); }());
+   T2P_ENV_ONCE(bool, texturedOn, [] { const char* v = std::getenv("N3DS_POSE_RUN"); return !(v && *v == '2'); }());   // 2: silhouettes only
+@@ -4560,7 +4583,7 @@
+   }
+   g_poseLater.full = reuseOn_ || S.proj.ortho;   // 2D: widescreenXScale reads the corners before they are packed (dynTry with a new projection)
+   const float* in = P->in.data(); float* out = P->v.pos.data(); const float* inN = P->inN.data(); float* outN = P->v.nrm.data();
+-  for (const PoseShape::Part& part : P->parts) {
++  for (const PoseShape::Part& part : poseToMove(x, P, opt)) {
+     const auto U = poseView(evs_[part.member].state());
+     poseLater(in, out, part.count, U.pos[part.slot], true); in += size_t(part.count) * 3; out += size_t(part.count) * 3;
+     if (need & 1) { poseLater(inN, outN, part.count, U.nrm[part.slot], false); inN += size_t(part.count) * 3; outN += size_t(part.count) * 3; }
+@@ -4576,6 +4599,7 @@
+   for (int r = 0; r < 3; r++) U->pos[0][r][r] = U->nrm[0][r][r] = 1.0f;
+   S.uniformBlock = U; S.draw.numPosMtx = 1; S.draw.vtx.numPosMtx = 1; S.draw.vtx.inMtxIdx = -1;
+   x.geo.reset(); x.maxPm = -1; x.dirtyIn = 0xFFFFFFFFu;
++  poseGpuFirst(x);
+   g_poseRuns++; g_poseRunDraws += k; g_poseRunVerts += P->count;
+   return k;
+ }
+diff -ruN a/hw6/src3ds/renderer3ds.h b/hw6/src3ds/renderer3ds.h
+--- a/hw6/src3ds/renderer3ds.h	2026-12-24 21:59:03.617579401 +0000
++++ b/hw6/src3ds/renderer3ds.h	2026-12-25 22:45:19.441710346 +0000
+@@ -235,6 +235,7 @@
+ };
+ extern const char* g_gpuGroupNames[64];
+ 
++struct PosePart { uint16_t member; uint8_t slot; uint32_t count; };   // of a joined run (PoseShape): corners of one member and one matrix
+ class Renderer3ds : public GxSink {
+  public:
+   using DrawLog = std::function<void(const DrawReport&)>;
+@@ -436,13 +437,16 @@
+   bool routeFrame(const GxState& st, FrameConfig& cfg) const;   // the Explicit frame config of a routed draw; false: degenerate mapping
+   bool drawTevSegments(const Ev& x, const DrawPacket& pk, C3dPlan& plan, bool& drawn);   // (Claude v148y)
+   void drawTevSegmentsSeparately(const Ev& x, const Options& opt, int index, FrameReport& R);
++  // posegpu3ds.inc: joined runs whose corners the GPU moves
++  const std::vector<PosePart>& poseToMove(RecordedEvent3ds& x, void* shape, const Options& opt) noexcept; bool poseGpuPrepare(RecordedEvent3ds& x, void* shape, const Options& opt);
++  void poseRunEnd(RecordedEvent3ds& x, const Options& opt, int index, FrameReport& R) noexcept;
+   void poseRunDone(RecordedEvent3ds& x);   // after the draw: the joined shape's buffers go back to its cache
+   // (Claude RC92) mist: ~100 large, almost transparent sheets without depth test (Dragon Roost, Wind Temple: 13-14 screens of blending a frame, the most
+   // expensive thing there). They are stacked in a quarter-size layer (premultiplied, in the scratch's memory) and laid over the scene once.
+   bool mistEnsure(); bool mistWants(const RecordedEvent3ds& e) const; bool mistDraw(RecordedEvent3ds& x, const Options& opt, int index, FrameReport& R);
+   C3D_RenderTarget* mistTarget_ = nullptr; TexEntry mistView_; C3dPlan mistPlan_, mistClear_; std::vector<uint8_t> mistVerts_, mistClearVerts_; std::vector<uint16_t> mistIdx_; FrameConfig mistCfg_; bool mistFailed_ = false; uint64_t mistDraws_ = 0; int mistDiv_ = 4;
+   bool pairClouds(RecordedEvent3ds& x);    // (Claude RC92) pairtex3ds.h: the open sky's cloud strips in one pass
+-  size_t poseRun(size_t i, size_t stop);   // (Claude RC90) consecutive position-only draws of one state as one draw
++  size_t poseRun(size_t i, size_t stop, const Options& opt);   // (Claude RC90) consecutive position-only draws of one state as one draw
+   size_t fxAtlasRun(size_t i, size_t stop, FrameReport& R);   // (Claude RC52) fxatlas3ds.h: consecutive particle draws as one event
+   std::vector<uint32_t> tevPartFirst_; std::vector<HwStage> tevPartStage_;
+   void drawOne(Ev& x, const Options& opt, int index, FrameReport& R, const matrixbatch::Group* group=nullptr,const DrawPacket* prepared=nullptr,std::shared_ptr<const PicaDraw> known={},std::shared_ptr<PackedUniforms> rows={});
+diff -ruN -x '*.o' -x '*.a' -x '*.d' -x build -x lib a/n3ds/citro3d/source/drawElements.c b/n3ds/citro3d/source/drawElements.c
+--- a/n3ds/citro3d/source/drawElements.c	2026-12-24 21:59:03.608032788 +0000
++++ b/n3ds/citro3d/source/drawElements.c	2026-12-25 22:54:55.918412071 +0000
+@@ -62,3 +62,53 @@
+ 
+ 	C3Di_GetContext()->flags |= C3DiF_DrawUsed;
+ }
++
++// A draw's triangles once more with other matrix rows, straight into the command buffer: `rows` rows (x y z w) from register `id` on out of each of the
++// `sets` blocks, then the words of C3Di_DrawElementsBody (GPU_TRIANGLES, 16-bit indices). The rows go to neither C3D_FVUnif nor its dirty flags: the caller sends
++// these registers again before anything else reads them. False: no room, nothing written.
++bool C3Dx_DrawPalette(const u8* id, const float* const* src, u32 sets, u32 mats, int count, const void* indices)
++{
++	C3D_Context* ctx = C3Di_GetContext();
++	const u32 rows = mats * 3;
++	const u32 pa = osConvertVirtToPhys(indices), base = ctx->bufInfo.base_paddr;
++	if (pa < base || !rows || rows > 30 || !gpuCmdBuf || gpuCmdBufOffset + sets * (rows * 4 + 4) + 40 > gpuCmdBufSize) return false;
++	u32* p = gpuCmdBuf + gpuCmdBufOffset;
++	for (u32 s = 0; s < sets; s ++)
++	{
++		typedef u32 __attribute__((may_alias)) Bits;
++		const Bits* q = (const Bits*)src[s];
++		*p++ = 0x80000000u | id[s];
++		*p++ = GPUCMD_HEADER(0, 0xF, GPUREG_VSH_FLOATUNIFORM_CONFIG);
++		u32 x = q[0], y = q[1], z = q[2], w = q[3];
++		p[0] = w; p[1] = GPUCMD_HEADER(0, 0xF, GPUREG_VSH_FLOATUNIFORM_DATA) | ((rows * 4 - 1) << 20); p[2] = z; p[3] = y; p[4] = x;
++		p += 5; q += 4;
++		u32 left = rows - 1;
++		for (u32 r = 1; left; left --, r ++, q += 4, p += 4)
++		{
++			if (r == 3) { r = 0; q += 12; }   // a matrix's position rows and normal rows lie side by side: 24 floats apart
++			x = q[0]; y = q[1]; z = q[2]; w = q[3];
++			p[0] = w; p[1] = z; p[2] = y; p[3] = x;
++		}
++		*p++ = 0;   // an even number of words
++	}
++#define W(v, h) *p++ = (v); *p++ = (h)
++	W(GPU_GEOMETRY_PRIM, GPUCMD_HEADER(0, 2, GPUREG_PRIMITIVE_CONFIG));
++	W(1, GPUCMD_HEADER(0, 0xF, GPUREG_RESTART_PRIMITIVE));
++	W((pa - base) | (1u << 31), GPUCMD_HEADER(0, 0xF, GPUREG_INDEXBUFFER_CONFIG));
++	W((u32)count, GPUCMD_HEADER(0, 0xF, GPUREG_NUMVERTICES));
++	W(0, GPUCMD_HEADER(0, 0xF, GPUREG_VERTEX_OFFSET));
++	W(0x100, GPUCMD_HEADER(0, 2, GPUREG_GEOSTAGE_CONFIG));
++	W(0x100, GPUCMD_HEADER(0, 2, GPUREG_GEOSTAGE_CONFIG2));
++	W(0, GPUCMD_HEADER(0, 1, GPUREG_START_DRAW_FUNC0));
++	W(1, GPUCMD_HEADER(0, 0xF, GPUREG_DRAWELEMENTS));
++	W(1, GPUCMD_HEADER(0, 1, GPUREG_START_DRAW_FUNC0));
++	W(0, GPUCMD_HEADER(0, 2, GPUREG_GEOSTAGE_CONFIG));
++	W(0, GPUCMD_HEADER(0, 2, GPUREG_GEOSTAGE_CONFIG2));
++	W(1, GPUCMD_HEADER(0, 0xF, GPUREG_VTX_FUNC));
++	W(0, GPUCMD_HEADER(0, 0x8, GPUREG_PRIMITIVE_CONFIG));
++	W(0, GPUCMD_HEADER(0, 0x8, GPUREG_PRIMITIVE_CONFIG));
++#undef W
++	gpuCmdBufOffset = (u32)(p - gpuCmdBuf);
++	ctx->flags |= C3DiF_DrawUsed;
++	return true;
++}
