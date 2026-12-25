@@ -17,7 +17,7 @@
 
 <p align="center">
   <img alt="New 3DS family" src="https://img.shields.io/badge/console-New%203DS%20%C2%B7%20New%202DS%20XL-1d4f5c">
-  <img alt="Installer for Windows and Linux" src="https://img.shields.io/badge/installer-Windows%20%C2%B7%20Linux-c9b673">
+  <img alt="Installer for Windows, Mac and Linux" src="https://img.shields.io/badge/installer-Windows%20%C2%B7%20Mac%20%C2%B7%20Linux-c9b673">
   <img alt="Bring your own USA disc" src="https://img.shields.io/badge/disc-your%20own%20GZLE01-30535d">
   <img alt="MIT licence for project code" src="https://img.shields.io/badge/licence-MIT-0e2530">
   <a href="https://github.com/AureoLightz/CitroWaker/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/AureoLightz/CitroWaker?include_prereleases&label=release&color=3a7d8c"></a>
@@ -71,27 +71,52 @@ The goal is the original adventure with controls and presentation that belong on
 
 ## Install in three steps
 
-**You need:** a **New** 3DS / 3DS XL / 2DS XL with custom firmware and [FBI](https://github.com/Steveice10/FBI), and **your own** USA disc image of *The Wind Waker* (`GZLE01`, plain `.iso`). Nothing from the game is downloaded or included.
+**You need:** a **New** 3DS / 3DS XL / 2DS XL with custom firmware and [FBI](https://github.com/Steveice10/FBI), and **your own** USA disc image of *The Wind Waker* (`GZLE01`, a full `.iso` of 1.4 GB). Nothing from the game is downloaded or included.
 
 <table>
 <tr>
 <td width="55%">
 
-1. **Download one file** for your PC from [**Releases**](https://github.com/AureoLightz/CitroWaker/releases):
-   **Windows** `CitroWaker-Installer.exe` · **Linux** `CitroWaker-Installer-linux-x86_64`
-2. **Run it**, choose your disc image, plug in your SD card and press **Install**. The installer includes the CitroWaker CIA and prepares the SD files from your disc image.
+1. **Download the installer** for your computer from the [**latest release**](https://github.com/AureoLightz/CitroWaker/releases/latest):
+   **Windows** `CitroWaker-Installer-windows.zip` · **Mac** `CitroWaker-Installer-mac.zip` · **Linux** `CitroWaker-Installer-linux-x86_64`
+2. **Put the SD card in your computer and run it.** Choose your disc image, check the SD card, press **Install**.
 3. **On the 3DS**, open **FBI › SD › cia › `CitroWaker.cia` › Install CIA**, then start **CitroWaker** from the HOME Menu.
 
-**macOS?** There is no Mac app yet, but the installer runs from Python (preinstalled with Xcode's command line tools, or from python.org). Download `citrowaker_installer.py` from the [installer folder](installer/citrowaker_installer.py) and `CitroWaker.cia` from the release into the same folder, then in Terminal: `python3 citrowaker_installer.py --iso ~/Downloads/GZLE01.iso --sd /Volumes/YOUR_SD_CARD`. Run `python3 citrowaker_installer.py` with no options to open the window instead (needs Python with Tk, e.g. the python.org build). Then do step 3.
+<details>
+<summary><b>Phone only, or no installer</b></summary>
 
-**Updating?** Download the new installer and run it again. Your saves are kept and the disc image is not copied twice.
+Put two files on the SD card (a card reader on your phone works):
+
+| File | Where |
+| :--- | :--- |
+| `CitroWaker.cia` from the [latest release](https://github.com/AureoLightz/CitroWaker/releases/latest) | `/cia/CitroWaker.cia` |
+| your disc image | `/3ds/ww3ds/GZLE01.iso` (exactly this name) |
+
+Then do step 3.
+</details>
+
+<details>
+<summary><b>Windows or Mac will not open the installer</b></summary>
+
+- **Windows:** unzip it first. If a blue "Windows protected your PC" window appears, choose **More info › Run anyway** (the installer is not signed).
+- **Mac:** unzip it, right-click `Install CitroWaker.command` and choose **Open**. If it asks for Python 3, get it from [python.org](https://www.python.org/downloads/).
+- **Linux:** make it executable first: `chmod +x CitroWaker-Installer-linux-x86_64`.
+</details>
+
+<details>
+<summary><b>"Not a full disc", RVZ, CISO, NKit</b></summary>
+
+Open the image in [Dolphin](https://dolphin-emu.org/) on a computer, right-click the game, choose **Convert File** and the format **ISO**. European and Japanese discs do not work.
+</details>
+
+**Updating?** Run the new installer and do step 3 again, or use the updater in Settings and install the file it saves (**FBI › SD › 3ds › ww3ds › updates**). Your saves are kept.
 
 <sub>[Installer details & command line →](installer/README.md)</sub>
 
 </td>
 <td width="45%" align="center">
 <img src="assets/installer.png" alt="The CitroWaker Installer window: disc image and SD card steps with an Install button" width="100%"><br>
-<sub>The installer (Linux shown; Windows looks the same).</sub>
+<sub>The installer (Linux shown; the others look much the same).</sub>
 </td>
 </tr>
 </table>

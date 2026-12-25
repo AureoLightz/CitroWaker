@@ -1,6 +1,6 @@
 # CitroWaker Installer
 
-A small Windows/Linux program that puts CitroWaker on your New 3DS SD card in three steps:
+A small Windows/Mac/Linux program that puts CitroWaker on your New 3DS SD card in three steps:
 
 1. **Choose your disc image**: your own *The Wind Waker* USA disc (`GZLE01`, plain `.iso`, 1.36 GiB).
 2. **Choose your SD card**: found automatically when it is plugged in (it looks for the `Nintendo 3DS` folder).
@@ -12,7 +12,8 @@ Afterwards install the CIA with FBI on the console and start CitroWaker from the
 
 | | |
 | :--- | :--- |
-| Windows 10/11 (64-bit) | `CitroWaker-Installer.exe` |
+| Windows 10/11 (64-bit) | `CitroWaker-Installer-windows.zip` (unzip it, run the `.exe`) |
+| macOS (needs Python 3) | `CitroWaker-Installer-mac.zip` (unzip it, right-click `Install CitroWaker.command`, Open) |
 | Linux x86-64 (glibc 2.35+, e.g. Ubuntu 22.04, Fedora 36+) | `CitroWaker-Installer-linux-x86_64` (`chmod +x` it first) |
 
 Release installers (0.5 and later) carry `CitroWaker.cia` inside them, so that one file is all you download. A `CitroWaker.cia`
