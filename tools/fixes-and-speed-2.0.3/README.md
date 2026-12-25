@@ -34,7 +34,7 @@ A new `N3DS_PGO=gen` training run on a console would replace all of this.
 **Name table.** `dStage_searchName` remembers its answers (`N3DS_NAME_MEMO=0`: always scan).
 
 **Recording build.** `profile/record.patch` (after `all.patch`), built with `N3DS_GAME_LTO=1 N3DS_PUBLIC=1 N3DS_PGO=gen N3DS_HW6_PGO=use bash build.sh`, writes the
-counters so far to `/3ds/ww3ds/ww.profraw` every 2 minutes. Merge that file into `n3ds/pgo/ww.profdata` with `llvm-profdata merge`. Slow; never for release.
+counters so far to `/3ds/ww3ds/ww.profraw` every minute and at the end, and always keeps a log. HOME Menu name: CW RECORDING. Merge that file into `n3ds/pgo/ww.profdata` with `llvm-profdata merge`. Slow; never for release.
 
 **Less depth in stereo 3D.** 5 pixels at full slider, not 10 (`N3DS_STEREO_PX=10`: old). The filled strips beside near things and at the left edge are as wide as the shift.
 `stereo-test/half_depth.cpp`: full slider now equals the old picture at half slider, 48 cases, no pixel differs.
