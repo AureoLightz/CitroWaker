@@ -32,3 +32,6 @@ A new `N3DS_PGO=gen` training run on a console would replace all of this.
 `stereo-test/` draws made-up scenes both ways in an emulator: 48 cases, no pixel differs. Not measured on a console.
 
 **Name table.** `dStage_searchName` remembers its answers (`N3DS_NAME_MEMO=0`: always scan).
+
+**Recording build.** `profile/record.patch` (after `all.patch`), built with `N3DS_GAME_LTO=1 N3DS_PUBLIC=1 N3DS_PGO=gen N3DS_HW6_PGO=use bash build.sh`, writes the
+counters so far to `/3ds/ww3ds/ww.profraw` every 2 minutes. Merge that file into `n3ds/pgo/ww.profdata` with `llvm-profdata merge`. Slow; never for release.

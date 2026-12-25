@@ -1,0 +1,69 @@
+--- a/n3ds/src/gpu_3ds.cpp
++++ b/n3ds/src/gpu_3ds.cpp
+@@ -1003,7 +1003,7 @@
+   if (n > 0) logWrite(buf, size_t(n) < sizeof buf ? size_t(n) : sizeof buf - 1);
+ }
+ 
+-static void n3dsPgoTick(unsigned frame);   // (Claude v111) below
++static void n3dsPgoTick(unsigned frame, bool test = false);   // (Claude v111) below
+ static const char* g_logPath=N3DS_ROOT "/log.txt";
+ void n3dsSetLogPath(const char* path){if(path)g_logPath=path;}
+ 
+@@ -1576,6 +1576,7 @@
+   g_r->reserveDisplayExtras(g_perf.bottomUi);   // (Claude v257) (v261: + the live-map target)   // (Claude RC101) also with the map on the top screen: Settings can bring it down
+   if(g_perf.drawReuse)g_r->setDrawReuse(true,size_t(g_perf.drawReuseKb)<<10);n3dsLog("[perf] draw_reuse %d budget %d KB (linear free %lu KB)\n",int(g_perf.drawReuse),g_perf.drawReuseKb,(unsigned long)(linearSpaceFree()>>10));
+   n3dsLog("[sizes] event %u state %u draw-state %u draw %u copy %u bytes\n",unsigned(sizeof(t2p::RecordedEvent3ds)),unsigned(sizeof(t2p::GxState)),unsigned(sizeof(t2p::GxDrawState)),unsigned(sizeof(t2p::GxDraw)),unsigned(sizeof(t2p::GxCopy)));
++  if (std::getenv("N3DS_PGO_SELFTEST")) n3dsPgoTick(0, true);
+   t2p::g_packPlanar=g_perf.planarPack;n3dsLog("[perf] planar_pack %d auto_ab %d\n",int(g_perf.planarPack),g_perf.autoAb);
+   t2p::g_packVertexMajor=g_perf.packVertexMajor;n3dsLog("[perf] pack_vertex_major %d\n",int(g_perf.packVertexMajor));
+   {const char* k=std::getenv("N3DS_GPU_KICK");if(k)g_perf.gpuKick=std::atoi(k);}   // (Claude v120) A/B
+@@ -2772,11 +2773,13 @@
+ }
+ #include <sys/stat.h>
+ extern "C" void __gcov_dump(void) __attribute__((weak));   // (Claude v239) libgcov, only in N3DS_HW6_PGO=gen builds
+-static void n3dsPgoTick(unsigned frame) {
++static void n3dsPgoTick(unsigned frame, bool test) {
+   static const unsigned dumpAt = [] { const char* v = std::getenv("N3DS_PGO_DUMP"); return v ? unsigned(std::strtoul(v, nullptr, 10)) : 0u; }();
+-  static bool done = false;
+-  if (!dumpAt || done || frame < dumpAt) return;
+-  done = true;
++  // training build: the counters so far are written every N3DS_PGO_EVERY seconds (default 120), the older file replaced
++  static const unsigned every = [] { const char* v = std::getenv("N3DS_PGO_EVERY"); const unsigned n = v ? unsigned(std::strtoul(v, nullptr, 10)) : 0u; return n ? n : 120u; }();
++  static uint64_t last = svcGetSystemTick();
++  const uint64_t pgoNow = svcGetSystemTick();
++  if (!test && (dumpAt ? frame < dumpAt : pgoNow - last < uint64_t(every) * SYSCLOCK_ARM11)) return;
+   { if (&__gcov_dump) { mkdir(N3DS_ROOT "/gcov", 0777); mkdir(N3DS_ROOT "/gcov/arm", 0777); mkdir(N3DS_ROOT "/gcov/arm/obj3ds", 0777); setenv("GCOV_PREFIX", N3DS_ROOT "/gcov", 1); const uint64_t t0 = svcGetSystemTick(); __gcov_dump(); n3dsLog("[pgo] gcov profile written (renderer / decoder) at frame %u in %.0f ms\n", frame, double(svcGetSystemTick() - t0) / SYSCLOCK_ARM11 * 1000.0); } }   // (Claude v239) N3DS_HW6_PGO=gen
+   if (!&__llvm_profile_raw_version || !__start___llvm_prf_data) { n3dsLog("[pgo] not an instrumented build\n"); return; }
+   const uintptr_t db = uintptr_t(__start___llvm_prf_data), de = uintptr_t(__stop___llvm_prf_data);
+@@ -2789,7 +2792,7 @@
+   const uint64_t magic = (uint64_t)255 << 56 | (uint64_t)'l' << 48 | (uint64_t)'p' << 40 | (uint64_t)'r' << 32 | (uint64_t)'o' << 24 | (uint64_t)'f' << 16 | (uint64_t)'R' << 8 | (uint64_t)129;
+   const uint64_t hdr[16] = {magic, __llvm_profile_raw_version, 0, dataBytes / kDataSize, pad8(dataBytes), cntBytes / 8, pad8(cntBytes), bitBytes, pad8(bitBytes),
+                             nameBytes, uint64_t(cb - db), uint64_t(bb ? bb - db : 0 - db), uint64_t(nb), 0, 0, 2 /*IPVK_Last*/};
+-  FILE* f = std::fopen(N3DS_ROOT "/ww.profraw", "wb");
++  FILE* f = std::fopen(N3DS_ROOT "/ww.profraw.new", "wb");
+   if (!f) { n3dsLog("[pgo] cannot write ww.profraw\n"); return; }
+   static const uint8_t zeros[8] = {};
+   std::fwrite(hdr, sizeof hdr, 1, f);
+@@ -2798,7 +2801,10 @@
+   if (bitBytes) std::fwrite(reinterpret_cast<const void*>(bb), 1, bitBytes, f);
+   std::fwrite(zeros, 1, pad8(bitBytes), f);
+   std::fwrite(reinterpret_cast<const void*>(nb), 1, nameBytes, f); std::fwrite(zeros, 1, pad8(nameBytes), f);
+-  std::fclose(f);
++  const bool pgoOk = !std::ferror(f);
++  if (std::fclose(f) != 0 || !pgoOk) { last = svcGetSystemTick(); std::remove(N3DS_ROOT "/ww.profraw.new"); n3dsLog("[pgo] ww.profraw could not be written\n"); return; }
++  std::remove(N3DS_ROOT "/ww.profraw"); std::rename(N3DS_ROOT "/ww.profraw.new", N3DS_ROOT "/ww.profraw");
++  last = svcGetSystemTick();
+   n3dsLog("[pgo] wrote ww.profraw at frame %u: %llu functions, %llu counters, names %llu bytes\n", frame, (unsigned long long)(dataBytes / kDataSize),
+           (unsigned long long)(cntBytes / 8), (unsigned long long)nameBytes);
+ }
+--- a/n3ds/build.sh
++++ b/n3ds/build.sh
+@@ -718,7 +718,7 @@
+ fi
+ 
+ # ---- 4. link
+-LDSPEC=3dsx_hot; [ -n "$SIZEFL" ] && [ "${N3DS_FUNC_ORDER:-1}" = 1 ] && LDSPEC=3dsx_order   # (Claude RC102) functions of a game tick side by side, in call order (work/v340/footprint/order.py, mkld.py)
++LDSPEC=3dsx_order; [ -n "$SIZEFL" ] && [ "${N3DS_FUNC_ORDER:-1}" = 1 ] && LDSPEC=3dsx_order   # (Claude RC102) functions of a game tick side by side, in call order (work/v340/footprint/order.py, mkld.py)
+ cd /arm/obj
+ LINKOPT=""
+ if [ -f /arm/obj3ds/.cxxflags ] && grep -q -- "-flto=2" /arm/obj3ds/.cxxflags; then LINKOPT="-O3 -flto=2 -Wl,-u,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1IS3_EEPKcRKS3_ -Wl,-u,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2IS3_EEPKcRKS3_"; fi   # (Claude v241) -u: GCC LTO drops this comdat template ctor that libstdc++ fs_dir.o (pulled after LTO) needs
