@@ -1609,6 +1609,106 @@
  
  // 32-bit triangle indices to 16 bits. False when one of them (base added) needs more than 16 bits: the caller's own loop then decides (its result for such a
  // draw depends on whether it looks at the index before or after the cut). maxIndex: the largest one (kept when it was larger already).
+--- a/hw6/src3ds/backend3ds.cpp
++++ b/hw6/src3ds/backend3ds.cpp
+@@ -198,6 +198,9 @@
+   if (dummyOk_) { C3D_TexDelete(&dummy_); dummyOk_ = false; }
+   if (arena_) { linearFree(arena_); arena_ = nullptr; }
+   if (arenaAlt_) { linearFree(arenaAlt_); arenaAlt_ = nullptr; }
++  if (spill_) { linearFree(spill_); spill_ = nullptr; }
++  for (auto& o : spillOld_) linearFree(o.first);
++  spillOld_.clear();
+   arenaSize_ = arenaUsed_ = 0;
+ }
+ 
+@@ -288,10 +291,12 @@
+ void Backend3ds::beginFrame() {
+   g_hwDrawNo = 0;
+   if (arenaAlt_) std::swap(arena_, arenaAlt_);   // (Claude RC79) frame overlap: the GPU may still read the last frame's arena
++  if (spill_) { spillOld_.emplace_back(spill_, frameNo_); spill_ = nullptr; }
+   arenaUsed_ = arenaFlushed_ = 0; splitAt_ = splitStep_; sinceKick_ = 0;
+   frameHandoffs_ = 0;
+   queueKicked_ = false;
+   frameNo_++;
++  while (!spillOld_.empty() && spillOld_.front().second < frameNo_ - 1) { linearFree(spillOld_.front().first); spillOld_.erase(spillOld_.begin()); }   // as garbage_ below
+   tlFrameBegin();   // (Claude v199 diag)
+   size_t keep = 0;
+   for (size_t i = 0; i < garbage_.size(); i++) {
+@@ -313,7 +318,12 @@
+ 
+ void Backend3ds::flushArena() {
+   // One range for all new vertex/index writes, including allocation padding.
+-  if (arenaUsed_ > arenaFlushed_) C3Dx_FlushDataCache(arena_ + arenaFlushed_, u32(arenaUsed_ - arenaFlushed_));
++  const size_t main = std::min(arenaUsed_, arenaSize_);
++  if (main > arenaFlushed_) C3Dx_FlushDataCache(arena_ + arenaFlushed_, u32(main - arenaFlushed_));
++  if (arenaUsed_ > arenaSize_) {
++    const size_t from = std::max(arenaFlushed_, arenaSize_) - arenaSize_, to = arenaUsed_ - arenaSize_;
++    if (to > from) C3Dx_FlushDataCache(spill_ + from, u32(to - from));
++  }
+   arenaFlushed_ = arenaUsed_;
+ }
+ 
+@@ -334,11 +344,32 @@
+ }
+ 
+ void* Backend3ds::arenaAlloc(size_t bytes, size_t align) {
+-  const size_t at = (arenaUsed_ + align - 1) & ~(align - 1);
+-  if (!arena_ || at + bytes > arenaSize_) return nullptr;
++  size_t at = (arenaUsed_ + align - 1) & ~(align - 1);
++  if (__builtin_expect(!arena_ || at + bytes > arenaSize_, 0)) {
++    if (at < arenaSize_) at = arenaSize_;   // a piece never spans both
++    if (!arena_ || bytes > arenaSize_ || at + bytes > 2 * arenaSize_ || !takeSpill()) return nullptr;
++  }
+   arenaUsed_ = at + bytes;
+   if (arenaUsed_ > st_.arenaPeak) st_.arenaPeak = arenaUsed_;
+-  return arena_ + at;
++  return at < arenaSize_ || !spill_ ? arena_ + at : spill_ + (at - arenaSize_);   // no spill_: an empty piece right at the end
++}
++
++// (Claude 2.0.3) console 2.0.1, arrival at Outset: the arena filled up and four draws and a screen copy were missing for that frame. 5 MB of linear
++// memory stay free: below 4 MB new textures go without their small levels (texmap.cpp). N3DS_ARENA_SPILL=0: refuse, as before.
++__attribute__((noinline, cold)) bool Backend3ds::takeSpill() {
++  if (spill_) return true;
++  static const bool on = [] { const char* v = std::getenv("N3DS_ARENA_SPILL"); return !(v && *v == '0'); }();
++  if (!on || linearSpaceFree() < arenaSize_ + (5u << 20)) return false;
++  spill_ = static_cast<u8*>(linearAlloc(arenaSize_));
++  if (spill_ && log_ && spillCount_++ < 20) log_("[arena] frame " + std::to_string(frameNo_) + ": draw arena full, " + std::to_string(arenaSize_ >> 10) + " KB more for this frame");
++  return spill_ != nullptr;
++}
++
++bool Backend3ds::inArena(const void* p, size_t bytes) const {
++  const uintptr_t at = reinterpret_cast<uintptr_t>(p);
++  auto in = [&](const u8* b, size_t used) { const uintptr_t base = reinterpret_cast<uintptr_t>(b); return b && at >= base && at - base <= used && bytes <= used - (at - base); };
++  if (in(arena_, std::min(arenaUsed_, arenaSize_))) return true;
++  return __builtin_expect(arenaUsed_ > arenaSize_, 0) && in(spill_, arenaUsed_ - arenaSize_);
+ }
+ 
+ bool Backend3ds::reserveGeometry(size_t bytes,size_t count,uint8_t*& vb,uint16_t*& ib) {
+@@ -963,10 +994,6 @@
+   mmark(0);   // shader load, split, texture uploads
+   // vertex and index data go to linear memory (the GPU reads them there)
+   const uint64_t pt0 = t2pProfTicks();
+-  auto inArena=[this](const void* p,size_t bytes) {
+-    const uintptr_t at=reinterpret_cast<uintptr_t>(p),base=reinterpret_cast<uintptr_t>(arena_);
+-    return arena_ && at>=base && at-base<=arenaUsed_ && bytes<=arenaUsed_-(at-base);
+-  };
+   const bool direct=L.linearGeometry||(inArena(L.vertices,L.vertexBytes)&&inArena(L.indices,size_t(L.indexCount)*2));
+   u8* vb=direct?const_cast<u8*>(L.vertices):static_cast<u8*>(arenaAlloc(L.vertexBytes,16));
+   u16* ib=direct?const_cast<u16*>(L.indices):static_cast<u16*>(arenaAlloc(size_t(L.indexCount)*2,16));
+--- a/hw6/src3ds/backend3ds.h
++++ b/hw6/src3ds/backend3ds.h
+@@ -225,6 +225,11 @@
+ 
+   u8* arena_ = nullptr; u8* arenaAlt_ = nullptr;   // (Claude RC79) frame overlap: frames alternate between two arenas
+   size_t arenaSize_ = 0, arenaUsed_ = 0, arenaFlushed_ = 0;
++  // (Claude 2.0.3) a frame that fills the arena goes on in a second piece of the same size, taken only then and given back two frames later.
++  // Offsets run on: below arenaSize_ they are in arena_, from arenaSize_ on in spill_.
++  u8* spill_ = nullptr; std::vector<std::pair<u8*, uint64_t>> spillOld_; unsigned spillCount_ = 0;
++  bool takeSpill();
++  bool inArena(const void* p, size_t bytes) const;
+   bool prepareDraw();
+   bool kickAdapt_ = true, queueKicked_ = false;
+   unsigned kickWords_ = 0, kickLimit_ = 0, frameHandoffs_ = 0;
 --- a/hw6/src3ds/renderer3ds.cpp
 +++ b/hw6/src3ds/renderer3ds.cpp
 @@ -3168,10 +3168,71 @@
@@ -8288,17 +8388,7 @@
    if (const char* v = std::getenv("N3DS_CORE_PROBE"); v && *v == '1') coreprobe::run("boot");   // (Claude v94) "[core-probe]": per-core speed (core 3 = FIFO worker, core 2 = renderer); v216: opt-in, it cost ~2 s of every boot on the console (3 cores x 3 reps x ~190 ms)
    if (std::getenv("N3DS_DEPTH_PROBE")) depthprobe::run();   // (Claude v85) "[depth-probe]" lines; v90: only on request (env.txt N3DS_DEPTH_PROBE=1), its findings are in pipeline.h
    if (g_perf.wide800) {   // (Claude v158) 800px mode: the New 3DS top screen's 800x240 wide mode
-@@ -1536,6 +1588,9 @@
-   ro.texCache.directEncode=g_perf.directTexture;
-   ro.texCache.fastLossyError=g_perf.texErrorTable;
-   ro.arenaBytes = 7u << 19;   // (Claude v163) 3.5 MiB vertex arena (was 6): console arena peak in every log <= 2.3 MiB; N3DS_ARENA_KB overrides
-+  // (Claude 2.0.3) console 2.0.1, arrival at Outset: 3.5 MiB filled up, 4 draws and a screen copy were missing for that frame. 6 MiB again where
-+  // memory allows (that log: at least 19.6 MiB of linear memory free, two arenas = 5 MiB more).
-+  if (bigLinearExtra() >= (24u << 20)) ro.arenaBytes = 6u << 20;
-   if (const char* v = std::getenv("N3DS_ARENA_KB")) ro.arenaBytes = size_t(std::atoi(v)) << 10;
-   ro.texCache.budgetBytes = 8u << 20;
-   if (const size_t lx = bigLinearExtra()) ro.texCache.budgetBytes += std::min<size_t>(g_n3dsMem1LinearBytes ? lx / 2 : lx * 6 / 10, 16u << 20);   /* (Claude v242) half when MEM1 shares the linear extra */   // (Claude v239) Dev1: ~+10 MiB of textures
-@@ -2453,7 +2508,7 @@
+@@ -2453,7 +2505,7 @@
    uiLanguageInit();   // (Claude RC92)
    if(bigCacheHeapExtra()>=(16u<<20)){g_perf.replayKb=std::max(g_perf.replayKb,16384);g_perf.retainKb=std::max(g_perf.retainKb,8192);}   // (Claude v239) Dev1 heap
    if(bigLinearExtra()>=(8u<<20))g_perf.residentKb=std::max(g_perf.residentKb,6144);   // (Claude v239) Dev1 linear: resident geometry 2 -> 6 MiB
@@ -8307,7 +8397,7 @@
    citro_settings::fpsEnabled.store(g_perf.frameCounter,std::memory_order_relaxed);
    { const char* o=std::getenv("N3DS_PROF_ORIGIN"); g_gxOriginProf = o && o[0]=='1'; }
    {   // (Claude v148x) direct SVC cache flushes (citro3d texture.c C3Dx_FlushDataCache): the CIA's exheader grants SVC 0x54; the .3dsx (Homebrew
-@@ -3158,11 +3213,15 @@
+@@ -3158,11 +3210,15 @@
  // (Claude v176) [game-split]: game-thread time per phase (f_pc_manager.cpp 0-3; 4 decode-overlap wait, 5 frame-end wait (aurora_3ds.cpp),
  // 6 depth-peek wait), logged per tick beside [pacing] every 300 ticks. Always on: two clock reads per phase.
  uint64_t g_splitTicks[8];
@@ -8323,7 +8413,7 @@
    // (Claude v192) disc reads since the previous phase, and for a create phase the slowest process creates (name ids: tools/procnames.py)
    static unsigned long long dvdT = 0, dvdB = 0; static unsigned dvdN = 0;
    const unsigned long long t = __atomic_load_n(&n3dsDvdTicks, __ATOMIC_RELAXED), b = __atomic_load_n(&n3dsDvdBytes, __ATOMIC_RELAXED);
-@@ -3365,11 +3424,25 @@
+@@ -3365,11 +3421,25 @@
  }
  extern "C" const char* n3dsStereoHelp(int on, int wide) { return n3ds_stereo::help(on != 0, wide != 0); }   // settings_model_3ds.h
  extern "C" void n3dsStereoExitMark(void) { n3ds_stereo::exitMark(); }   // (Claude RC100) main_3ds.cpp n3dsRestartGame
@@ -8350,7 +8440,7 @@
  extern "C" int n3dsStereoAvailable(void) { return n3ds_stereo::why.load() != int(n3ds_stereo::Why::Model); }
  extern "C" int n3dsUiMapGetSourceRect(int* left, int* top, int* width, int* height) __attribute__((weak));
  static bool g_mapRouteOpen = false;   // producer thread only
-@@ -3529,6 +3602,8 @@
+@@ -3529,6 +3599,8 @@
  uint64_t winStart = 0; uint32_t winTicks = 0, winPaints = 0, winForced = 0, winNotReady = 0, winKSum = 0;
  uint64_t sleptTicks = 0, writtenOff = 0, lagSum = 0, lagMax = 0;
  uint32_t gapHist[9] = {};
@@ -8359,7 +8449,7 @@
  bool ready(uint64_t now, int64_t horizon) {
    const uint32_t inflight = g_paintEndedN.load(std::memory_order_relaxed) - g_paintHandedN.load(std::memory_order_acquire);
    if (int32_t(inflight) <= 0) return true;   // (RC104) < 0: this tick's frame was handed over before the tick ended (early frame end)
-@@ -3581,7 +3656,7 @@
+@@ -3581,7 +3653,7 @@
      else if(g_perf.framePacing==3)cost=period+period/2;
      paint=paintBudget.decide(period,cost,r,forced,catchUp);
    } else paint=(r && gap>=need)||forced;
@@ -8368,7 +8458,7 @@
    if (forced && !r) ++winForced;
    ++gapHist[gap < 8 ? gap : 8];
    if (!cadence) adapt(gap);
-@@ -3598,6 +3673,7 @@
+@@ -3598,6 +3670,7 @@
    using namespace pacing;
    const int64_t period = int64_t(SYSCLOCK_ARM11 / 30);
    uint64_t now = svcGetSystemTick();
@@ -8376,7 +8466,7 @@
    if (!g_skipIdeal) g_skipIdeal = now;
    int64_t lag = int64_t(now - g_skipIdeal);
    if (lag < 0) {   // early: sleep to this tick's slot
-@@ -3641,6 +3717,7 @@
+@@ -3641,6 +3714,7 @@
              el, el > 0 ? 300.0 * 1000.0 / 30.0 / el * 100.0 : 0.0, winPaints, el > 0 ? winPaints * 1000.0 / el : 0.0, winKSum / 300.0,
              gapHist[1], gapHist[2], gapHist[3], gapHist[4], gapHist[5], gapHist[6] + gapHist[7] + gapHist[8],
              winForced, winNotReady, double(sleptTicks) * ms, double(lagSum) * ms / 300, double(lagMax) * ms, double(writtenOff) * ms);
@@ -8384,7 +8474,7 @@
      { extern uint64_t g_splitTicks[8]; const double k = ms / 300.0;
        n3dsLog("[game-split] per tick ms: painter %.2f, delete+create %.2f, execute %.2f, draw pass %.2f (decode-overlap wait %.2f), frame-end wait %.2f, depth-peek wait %.2f\n",
                double(g_splitTicks[0]) * k, double(g_splitTicks[1]) * k, double(g_splitTicks[2]) * k, double(g_splitTicks[3]) * k, double(g_splitTicks[4]) * k,
-@@ -3656,6 +3733,9 @@
+@@ -3656,6 +3730,9 @@
                  rm > 0 ? double((b - pB) >> 10) * 1000.0 / rm : 0.0, b >> 10, double(t) * ms); }
        pT = t; pB = b; pN = nn;
      }
@@ -8394,7 +8484,7 @@
      if(g_perf.paintFractional)n3dsLog("[pacing-budget] fractional on; credit %.2f ms (K above is the unused legacy estimate)\n",double(paintBudget.credit)*ms);
      {   // (Claude v123 diag) does the game's OS clock run at real speed? OSGetTime ticks are OS_TIMER_CLOCK (40.5 MHz)
        static int64_t osPrev = 0; static uint64_t sysPrev = 0; const int64_t os = OSGetTime();
-@@ -4032,12 +4112,16 @@
+@@ -4032,12 +4109,16 @@
    if (!path) return;
    const char* p = path;
    if (std::strncmp(p, "sdmc:", 5) == 0) p += 5;

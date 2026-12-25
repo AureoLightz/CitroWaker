@@ -63,7 +63,10 @@ provable; in the heavy Outset windows the renderer does not wait for the GPU). N
   are unchanged. At start the copy engine reads test data back; one wrong byte turns the store off. `log.txt`: `[cache-store] on`, with both
   timings. Estimate, not measured on a console: up to 0.7-2 ms per heavy frame on the render core, plus fewer cache misses on the others.
   `N3DS_CACHE_STORE=1`: not for command lists. `N3DS_CACHE_STORE=0`: old behaviour.
-- **Vertex arena** 3.5 MB -> 6 MB when at least 24 MB of extra linear memory is there. A 2.0.1 log from Outset shows it full for one frame:
-  four draws and a screen copy were missing.
+- **Vertex arena.** A 2.0.1 log from Outset shows it full for one frame: four draws and a screen copy were missing. A frame that fills its 3.5 MB
+  now goes on in a second piece, taken only then, only if 5 MB of linear memory stay free, and given back two frames later. `log.txt`: `[arena]`.
+  `N3DS_ARENA_SPILL=0`: refuse, as before. (A fixed 6 MB arena was tried first and dropped: it takes 5 MB all the time.) `arena-test/`: the real
+  functions, cut out with `gen.py`, on random frames; frames that fit get exactly the positions of the old code.
+- `cache-store-test/`: the real boot test and flush function against a memory where chosen lines do not arrive; it must switch the store off.
 - **Code layout** (`n3ds/link/3dsx_order.ld`). Every listed function starts on a 32-byte cache line; 396 renderer and decoder functions join the
   list. Only positions change. Estimate 0.05-0.1 ms per tick, from a model.
