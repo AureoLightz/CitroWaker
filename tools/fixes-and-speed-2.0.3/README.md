@@ -65,3 +65,5 @@ provable; in the heavy Outset windows the renderer does not wait for the GPU). N
   `N3DS_CACHE_STORE=1`: not for command lists. `N3DS_CACHE_STORE=0`: old behaviour.
 - **Vertex arena** 3.5 MB -> 6 MB when at least 24 MB of extra linear memory is there. A 2.0.1 log from Outset shows it full for one frame:
   four draws and a screen copy were missing.
+- **Code layout** (`n3ds/link/3dsx_order.ld`). Every listed function starts on a 32-byte cache line; 396 renderer and decoder functions join the
+  list. Only positions change. Estimate 0.05-0.1 ms per tick, from a model.
