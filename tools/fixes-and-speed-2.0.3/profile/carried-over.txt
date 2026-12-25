@@ -1,0 +1,687 @@
+# IR level Instrumentation Flag
+:ir
+_ZN15J3DMtxCalcBasic13recursiveCalcEP7J3DNode
+# Func Hash:
+123220285346343343
+# Num Counters:
+5
+# Counter Values:
+7433964
+2492819
+2492819
+32506561
+23687245
+
+_ZNK11J3DLightObj4loadEj
+# Func Hash:
+431494656919539458
+# Num Counters:
+3
+# Counter Values:
+4463215
+0
+2231607
+
+_ZN4cCcS9DrawClearEv
+# Func Hash:
+619658640073668525
+# Num Counters:
+10
+# Counter Values:
+10611968
+31835904
+10611968
+53059840
+41453
+20726
+10363
+10363
+10363
+10363
+
+_ZN16dEvent_manager_c7setDataEPKc
+# Func Hash:
+640704448963893334
+# Num Counters:
+15
+# Counter Values:
+28
+163670
+70578
+57
+57
+57
+57
+57
+57
+57
+57
+57
+57
+57
+0
+
+_ZN16dEvent_manager_c8mainProcEv
+# Func Hash:
+1073436551922962883
+# Num Counters:
+13
+# Counter Values:
+44299
+8940994
+7659
+8940994
+8940994
+8940994
+43
+57
+7673
+7673
+44299
+4492646
+4470497
+
+_ZN16dFlower_packet_cC2Ev
+# Func Hash:
+135188634774996281
+# Num Counters:
+7
+# Counter Values:
+7363
+2627
+2331
+7400
+2664
+296
+1184
+
+_ZN16dFlower_packet_c4drawEv
+# Func Hash:
+22537132941187707
+# Num Counters:
+52
+# Counter Values:
+46232
+23116
+1927104
+138696
+1927104
+92464
+92464
+0
+0
+31508
+0
+57384
+0
+1479424
+1479424
+1479424
+1479424
+0
+0
+92464
+46232
+23116
+0
+0
+5779
+0
+5779
+0
+0
+0
+0
+32
+0
+0
+0
+0
+0
+32
+32
+32
+32
+11558
+5779
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN16dFlower_packet_c7setDataEP14dFlower_data_ciaR4cXyzia
+# Func Hash:
+948827210676236004
+# Num Counters:
+7
+# Counter Values:
+3182
+732
+1639
+97
+0
+0
+38
+
+_ZN15dGrass_packet_c7setDataEP13dGrass_data_ciR4cXyzia
+# Func Hash:
+1124680653258158719
+# Num Counters:
+3
+# Counter Values:
+17760
+8964
+169
+
+_Z11plight_initv
+# Func Hash:
+567185239041415227
+# Num Counters:
+4
+# Counter Values:
+0
+0
+0
+0
+
+_Z10plight_setv
+# Func Hash:
+135658512118577774
+# Num Counters:
+10
+# Counter Values:
+0
+2400
+0
+12
+12
+0
+12
+6
+57
+12
+
+_Z14dKy_plight_setP15LIGHT_INFLUENCE
+# Func Hash:
+974670608244098614
+# Num Counters:
+7
+# Counter Values:
+0
+28800
+28800
+484
+144
+144
+72
+
+_Z13envcolor_initv
+# Func Hash:
+1013409935595693017
+# Num Counters:
+20
+# Counter Values:
+1140
+570
+11400
+570
+570
+57
+57
+0
+0
+0
+0
+57
+1
+0
+0
+0
+0
+0
+57
+57
+
+_ZN18dScnKy_env_light_c11setLight_bgEP12dKy_tevstr_cP10GXColorS10S3_S3_S3_S3_S3_S3_S3_S3_PfS4_
+# Func Hash:
+174542564415444457
+# Num Counters:
+9
+# Counter Values:
+768150
+3028
+768150
+768150
+768150
+0
+768150
+0
+0
+
+_ZN18dScnKy_env_light_c16settingTevStructEiP4cXyzP12dKy_tevstr_c
+# Func Hash:
+349483444978578507
+# Num Counters:
+20
+# Counter Values:
+0
+38044
+0
+3
+44742
+464339
+502383
+38044
+38044
+38044
+0
+44742
+0
+689677
+0
+612959
+31976
+344838
+344838
+0
+
+_Z23dKy_Itemgetcol_chg_movev
+# Func Hash:
+369518217271703245
+# Num Counters:
+14
+# Counter Values:
+41453
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_Z23dKy_plight_priority_setP15LIGHT_INFLUENCE
+# Func Hash:
+1096621590022138608
+# Num Counters:
+5
+# Counter Values:
+27
+14
+0
+14
+7
+
+_Z9wave_movev
+# Func Hash:
+28235080933341684
+# Num Counters:
+53
+# Counter Values:
+937451
+1537200
+13103472
+12849080
+1539300
+1539300
+254392
+0
+1539300
+54140
+0
+769650
+769650
+1154475
+769650
+769650
+54140
+384825
+0
+2100
+384825
+384825
+192412
+5680
+6008
+0
+0
+712
+14504
+20532
+6008
+0
+20532
+20532
+20524
+20524
+20524
+20524
+0
+0
+0
+0
+0
+0
+0
+28
+0
+0
+0
+769650
+769650
+256
+772711
+
+_Z8drawWavePA4_fPPh
+# Func Hash:
+709391254201114055
+# Num Counters:
+59
+# Counter Values:
+51927
+1375568
+12981
+1375568
+0
+0
+0
+0
+0
+0
+25963
+343892
+819900
+0
+0
+0
+0
+0
+0
+0
+0
+0
+207708
+0
+0
+0
+0
+0
+0
+0
+0
+343892
+409024
+25963
+10936
+241732
+102160
+241732
+10932
+0
+10932
+0
+10932
+10932
+10932
+10932
+16
+10932
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_Z10drawVrkumoPA4_fR7GXColorPPh
+# Func Hash:
+157502927880116154
+# Num Counters:
+104
+# Counter Values:
+209443
+11950
+47802
+6702204
+0
+0
+0
+0
+0
+0
+11198100
+3991725
+104721
+23901
+837775
+1675455
+3991518
+837775
+6545
+1675551
+31867
+96
+3315606
+1105202
+31867
+1117800
+0
+104721
+418887
+314165
+418887
+0
+52360
+106563
+111981
+111981
+0
+0
+0
+0
+0
+0
+0
+0
+35521
+47802
+274658
+310116
+283268
+248992
+209443
+0
+0
+0
+0
+0
+0
+0
+0
+26180
+5418
+209443
+47802
+6545
+124496
+91552
+155058
+124496
+141634
+155058
+91552
+141634
+35521
+1806
+1806
+35521
+35521
+35521
+35521
+35521
+35521
+34306
+3188
+0
+35521
+743165
+996594
+418887
+0
+418887
+0
+837775
+0
+0
+0
+0
+0
+0
+0
+111981
+47802
+0
+0
+0
+
+_ZN13dDlst_2DSCP_c4drawEv
+# Func Hash:
+433797448578695493
+# Num Counters:
+52
+# Counter Values:
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_Z21fopAcM_searchFromNamePcjj
+# Func Hash:
+784007056844089447
+# Num Counters:
+2
+# Counter Values:
+4680
+2340
+
+_Z13fopDwIt_Beginv
+# Func Hash:
+784007059655560962
+# Num Counters:
+2
+# Counter Values:
+41738
+20869
+
+_Z12fopDwIt_NextP16create_tag_class
+# Func Hash:
+784007059655560962
+# Num Counters:
+2
+# Counter Values:
+6293575
+3146787
+
+_ZN21fopMsgM_msgDataProc_c9getStringEPcS0_S0_S0_jPfS1_Pi
+# Func Hash:
+9751512182701921
+# Num Counters:
+32
+# Counter Values:
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+

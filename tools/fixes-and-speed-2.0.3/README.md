@@ -17,3 +17,13 @@ the ARM11's event counters (cache, TLB, stalls) per phase of a game step.
 
 Tried and left out: moving the sound interrupt threads off core 0 (the AI DMA thread relies on sharing a core with NDSP; sound can stop), and handing GX commands
 over in 2 KB pieces (geometry rewritten right after a draw could be read late).
+
+**Compiler.** VMLA / VMLS are switched on for the game code (`-slowfpvmlx`; not fused on this CPU, results compared equal in an ARM emulator on 20 units).
+Estimate 0.1-0.4 ms.
+
+**The profile (`profile/`).** An edit that changes a function's control flow makes the compiler drop that function's profile, and `build.sh` hides the warning.
+The changes above cost 33 functions theirs. `carry_over.py` moves the old counts to the edited functions by source position; `carried-over.txt` has the 25
+records it could make without much guessing. Merge them before building:
+`llvm-profdata merge n3ds/pgo/ww.profdata profile/carried-over.txt -o n3ds/pgo/ww.profdata.new`, then replace the old file.
+Still without a profile: `daSea_packet_c::draw`, `J3DGetKeyFrameInterpolationS`, `getEventIdx`, `cCcS::Move`, `J3DGDSetFog` and a few rare ones.
+A new `N3DS_PGO=gen` training run on a console would replace all of this.

@@ -82,6 +82,19 @@
  }
  
  inline void J3DGXCmd1f32ptr(f32* value) {
+--- a/SwitchWaker/game/include/JSystem/J3DGraphBase/J3DSys.h
++++ b/SwitchWaker/game/include/JSystem/J3DGraphBase/J3DSys.h
+@@ -183,7 +183,9 @@
+ // (Claude v151) one J3DSys per thread: the painter thread (gpu_3ds.cpp paint_thread) draws with its own copy while the game thread's
+ // logic (model calc) uses the original. Every j3dSys use goes through the thread's pointer (the game thread's points at j3dSysMain).
+ extern J3DSys j3dSysMain;
+-extern thread_local J3DSys* n3dsJ3dSysPtr;
++// (Claude v346) local-exec: the program is one static image, so the offset in the thread block is a link-time constant (it was read from the GOT at
++// each of the ~1200 uses). Still thread_local, not __thread: that changes the control flow of every user and with it drops their PGO profile.
++extern thread_local J3DSys* n3dsJ3dSysPtr __attribute__((tls_model("local-exec")));
+ #define j3dSys (*n3dsJ3dSysPtr)
+ #else
+ extern J3DSys j3dSys;
 --- a/SwitchWaker/game/include/JSystem/J3DGraphBase/J3DTexture.h
 +++ b/SwitchWaker/game/include/JSystem/J3DGraphBase/J3DTexture.h
 @@ -12,6 +12,15 @@
@@ -386,6 +399,17 @@
      if (enabled) {
          for (s32 i = 0; i < 10; i += 2) {
  #if TARGET_PC
+--- a/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DSys.cpp
++++ b/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DSys.cpp
+@@ -482,7 +482,7 @@
+ 
+ #if defined(__3DS__)
+ J3DSys j3dSysMain;
+-thread_local J3DSys* n3dsJ3dSysPtr = &j3dSysMain;
++thread_local J3DSys* n3dsJ3dSysPtr __attribute__((tls_model("local-exec"))) = &j3dSysMain;
+ extern "C" void* n3dsJ3dSysCurrent(void) { return n3dsJ3dSysPtr; }
+ extern "C" void n3dsJ3dSysUse(void* sys) { n3dsJ3dSysPtr = sys ? static_cast<J3DSys*>(sys) : &j3dSysMain; }
+ extern "C" void n3dsJ3dSysCopy(void* dst) { *static_cast<J3DSys*>(dst) = j3dSysMain; }
 --- a/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DTevs.cpp
 +++ b/SwitchWaker/game/src/JSystem/J3DGraphBase/J3DTevs.cpp
 @@ -13,6 +13,23 @@
@@ -1357,6 +1381,19 @@
      n3dsShowError(text3ds);
  #endif
  #if defined(__SWITCH__)
+--- a/n3ds/build.sh
++++ b/n3ds/build.sh
+@@ -515,7 +515,9 @@
+   pgosum=""; if [ "${N3DS_PGO:-}" = use ]; then pgosum=$(md5sum /arm/pgo/ww.profdata | cut -c1-32); fi
+   # (Claude v137) game code flags added to every unit; part of the stamp, so changing them rebuilds every unit
+   # (Claude v142) -gline-tables-only: .debug_line/.debug_frame for gdb call chains in emulator profiles; clang emits the same code (no loaded section changes)
+-  gameflags="${N3DS_GAME_FLAGS--fomit-frame-pointer -gline-tables-only -fno-math-errno}"   # (Claude v180) -fno-math-errno: sqrtf is one vsqrt, no errno call
++  # (Claude v346) -slowfpvmlx: LLVM leaves VMLA / VMLS out for the mpcore; the VFP11 takes 8 cycles for one, 16 for a multiply and the add after it.
++  # VFPv2 has no fused form: product and sum are rounded separately, so the results are the same
++  gameflags="${N3DS_GAME_FLAGS--fomit-frame-pointer -gline-tables-only -fno-math-errno -Xclang -target-feature -Xclang -slowfpvmlx}"   # (Claude v180) -fno-math-errno: sqrtf is one vsqrt, no errno call
+   # (Claude RC102) game code compiled for a small footprint: a tick at sea ran ~640 KB of code through the 16 KB instruction cache, much of it
+   # copies inlined at call sites that run once or a few times a tick. Only the hottest call sites are inlined, code outside the
+   # hot part of the profile is built for size (never less precise: no float option changes), and every function has its own section, so that the linker
 --- /dev/null
 +++ b/n3ds/gen/typed_gx/GXFrameBuffer.cpp
 @@ -0,0 +1,223 @@
